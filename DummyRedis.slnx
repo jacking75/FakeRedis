@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DummyRedis/DummyRedis.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DummyRedis.Tests/DummyRedis.Tests.csproj" />
+  </Folder>
+</Solution>
