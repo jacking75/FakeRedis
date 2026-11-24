@@ -65,7 +65,9 @@ public static class ConnectionCommands
         if (ctx.Argc > 3) throw new RedisException(Errors.Syntax);
         string user = ctx.Argc == 3 ? ctx.Arg(1) : "default";
         string pass = ctx.Argc == 3 ? ctx.Arg(2) : ctx.Arg(1);
-        if (ctx.Argc == 2 && ctx.Server.Authenticator == null && ctx.Server.Config.Get("requirepass").Length == 0)
+        bool defaultNoPass = ctx.Server.Extensions.TryGetValue("acl-default-nopass", out var dnp) && dnp is Func<bool> f
+            ? f() : ctx.Server.Authenticator == null && ctx.Server.Config.Get("requirepass").Length == 0;
+        if (ctx.Argc == 2 && defaultNoPass)
             throw new RedisException("ERR AUTH <password> called without any password configured for the default user. Are you sure your configuration is correct?");
         if (!CheckPassword(ctx.Server, user, pass))
         {
@@ -98,7 +100,11 @@ public static class ConnectionCommands
                 var user = ctx.Arg(i + 1);
                 var pass = ctx.Arg(i + 2);
                 if (!CheckPassword(ctx.Server, user, pass))
+                {
+                    ctx.Server.Extensions.TryGetValue("acl-log-auth", out var logger);
+                    (logger as Action<Client, string>)?.Invoke(ctx.Client, user);
                     throw new RedisException("WRONGPASS invalid username-password pair or user is disabled.");
+                }
                 ctx.Client.User = user;
                 ctx.Client.Authenticated = true;
                 i += 2;

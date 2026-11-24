@@ -70,11 +70,24 @@ public sealed class Client
     /// <summary>Serializes and queues a reply (honours CLIENT REPLY OFF/SKIP for normal replies).</summary>
     public void SendReply(Reply reply)
     {
+        SendReplyCore(reply);
+        if (AfterReply is { Count: > 0 } after)
+        {
+            AfterReply = null;
+            foreach (var a in after) a();
+        }
+    }
+
+    private void SendReplyCore(Reply reply)
+    {
         if (reply is NoReply) return;
         if (ReplyMode == ClientReplyMode.Off) return;
         if (ReplyMode == ClientReplyMode.Skip) { ReplyMode = ClientReplyMode.On; return; }
         Send(reply);
     }
+
+    /// <summary>Actions executed (under lock) right after the current command reply is queued (e.g. tracking invalidations of own writes).</summary>
+    public List<Action>? AfterReply;
 
     /// <summary>Unconditionally queues output (push messages etc).</summary>
     public void Send(Reply reply)

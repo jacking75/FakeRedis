@@ -48,6 +48,8 @@ public sealed class ClientConnection
                 if (args == null) break;
                 _client.NetInputBytes += args.Sum(a => a.Length + 8);
 
+                if (_server.BeforeCommandAsync is { } before) await before(_client, args);
+
                 Reply reply;
                 lock (_server.Lock) reply = _server.Execute(_client, args);
 

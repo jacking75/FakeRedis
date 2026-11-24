@@ -74,6 +74,13 @@ public sealed class RedisServer
     public event Action? Cron;
     /// <summary>Called on client disconnect (under lock).</summary>
     public event Action<Client>? ClientClosed;
+    /// <summary>
+    /// Called by the network connection before each top-level command, NOT under lock. The returned task is awaited
+    /// before the command executes (CLIENT PAUSE, per-command client state such as CLIENT CACHING).
+    /// </summary>
+    public Func<Client, IReadOnlyList<string>, Task>? BeforeCommandAsync;
+    /// <summary>Active (cron) expiration of keys. DEBUG SET-ACTIVE-EXPIRE toggles it.</summary>
+    public bool ActiveExpireEnabled = true;
     /// <summary>Shutdown hook (SHUTDOWN, Ctrl+C). Receives "save"/"nosave"/null. Under lock.</summary>
     public event Action<string?>? ShuttingDown;
 
@@ -338,14 +345,31 @@ public sealed class RedisServer
     // ---------------- MONITOR ----------------
     private void FeedMonitors(Client client, IReadOnlyList<string> args, CommandInfo cmd)
     {
-        if (cmd.HasFlag("skip_monitor")) return;
+        if (cmd.HasFlag("skip_monitor") || cmd.HasFlag("admin")) return;
         var monitors = Clients.Values.Where(c => c.IsMonitor).ToList();
         if (monitors.Count == 0) return;
+        args = RedactArgs(args);
         var now = DateTimeOffset.UtcNow;
         var ts = $"{now.ToUnixTimeSeconds()}.{(now.ToUnixTimeMilliseconds() % 1000) * 1000 + now.Microsecond:D6}";
         var who = client.IsFake ? "lua" : client.Addr;
         var line = $"{ts} [{client.DbIndex} {who}] " + string.Join(" ", args.Select(RStr.Repr));
         foreach (var m in monitors) m.Send(new SimpleReply(line));
+    }
+
+    /// <summary>Hides credentials like Redis does in MONITOR / SLOWLOG (AUTH args, HELLO AUTH user pass).</summary>
+    public static IReadOnlyList<string> RedactArgs(IReadOnlyList<string> args)
+    {
+        if (args.Count < 2) return args;
+        var name = args[0].ToLowerInvariant();
+        if (name == "auth") return args.Select((a, i) => i == 0 ? a : "(redacted)").ToList();
+        if (name == "hello")
+        {
+            var copy = args.ToList();
+            for (int i = 1; i + 2 < copy.Count; i++)
+                if (copy[i].Equals("AUTH", StringComparison.OrdinalIgnoreCase)) { copy[i + 1] = "(redacted)"; copy[i + 2] = "(redacted)"; i += 2; }
+            return copy;
+        }
+        return args;
     }
 
     // ---------------- WATCH ----------------
@@ -560,7 +584,7 @@ public sealed class RedisServer
                 try
                 {
                     _frozenNowMs = null;
-                    foreach (var db in Databases) db.ActiveExpire();
+                    if (ActiveExpireEnabled) foreach (var db in Databases) db.ActiveExpire();
                     CheckClientTimeouts();
                     Cron?.Invoke();
                 }

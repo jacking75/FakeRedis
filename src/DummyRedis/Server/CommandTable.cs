@@ -181,7 +181,6 @@ public sealed class CommandTable
         if (c.HasFlag("pubsub")) cats.Add("pubsub");
         if (c.HasFlag("fast")) cats.Add("fast"); else cats.Add("slow");
         if (c.HasFlag("blocking")) cats.Add("blocking");
-        if (c.FirstKey > 0 || c.KeyExtractor != null) cats.Add("keyspace");
         switch (c.Group)
         {
             case "string": cats.Add("string"); break;
