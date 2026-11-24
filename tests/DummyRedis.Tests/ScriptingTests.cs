@@ -524,19 +524,27 @@ public class ScriptingTests : IDisposable
         Assert.Equal("[running_script, (nil), engines, [LUA, [libraries_count, :1, functions_count, :2]]]", _c.Call("FUNCTION", "STATS"));
         Assert.Contains("number_of_functions:2", _c.Call("INFO", "memory"));
 
-        var dump = _c.Call("FUNCTION", "DUMP");
+        // The payload is binary (same format as Redis), so use a binary-safe client for DUMP/RESTORE.
+        using var mux = _srv.Multiplexer();
+        var sdb = mux.GetDatabase();
+        var dump = (byte[])sdb.Execute("FUNCTION", "DUMP")!;
+        string Restore(params object[] extra)
+        {
+            try { return "+" + (string?)sdb.Execute("FUNCTION", new object[] { "RESTORE", dump }.Concat(extra).ToArray()); }
+            catch (StackExchange.Redis.RedisServerException e) { return "-" + e.Message; }
+        }
         Assert.Equal("+OK", _c.Call("FUNCTION", "DELETE", "mylib"));
         Assert.Equal("-ERR Library not found", _c.Call("FUNCTION", "DELETE", "mylib"));
         Assert.Equal("-ERR Function not found", _c.Call("FCALL", "my_get", "1", "fk"));
         Assert.Equal("[]", _c.Call("FUNCTION", "LIST"));
 
-        Assert.Equal("+OK", _c.Call("FUNCTION", "RESTORE", dump));
+        Assert.Equal("+OK", Restore());
         Assert.Equal("fv", _c.Call("FCALL", "my_get", "1", "fk"));
-        Assert.Equal("-ERR Library mylib already exists", _c.Call("FUNCTION", "RESTORE", dump));
-        Assert.Equal("-ERR Library mylib already exists", _c.Call("FUNCTION", "RESTORE", dump, "APPEND"));
-        Assert.Equal("+OK", _c.Call("FUNCTION", "RESTORE", dump, "REPLACE"));
-        Assert.Equal("+OK", _c.Call("FUNCTION", "RESTORE", dump, "FLUSH"));
-        Assert.Equal("-ERR Wrong restore policy given, value should be either FLUSH, APPEND or REPLACE.", _c.Call("FUNCTION", "RESTORE", dump, "BAD"));
+        Assert.Equal("-ERR Library mylib already exists", Restore());
+        Assert.Equal("-ERR Library mylib already exists", Restore("APPEND"));
+        Assert.Equal("+OK", Restore("REPLACE"));
+        Assert.Equal("+OK", Restore("FLUSH"));
+        Assert.Equal("-ERR Wrong restore policy given, value should be either FLUSH, APPEND or REPLACE.", Restore("BAD"));
         Assert.Equal("-ERR payload version or checksum are wrong", _c.Call("FUNCTION", "RESTORE", "garbage"));
         Assert.Equal("+OK", _c.Call("FUNCTION", "FLUSH"));
         Assert.Equal("+OK", _c.Call("FUNCTION", "FLUSH", "ASYNC"));

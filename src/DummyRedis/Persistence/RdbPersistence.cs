@@ -23,6 +23,15 @@ public static class RdbHooks
     /// found in an RDB file (RDB_OPCODE_FUNCTION2). Throw an exception to abort loading. Called under lock.
     /// </summary>
     public static Action<RedisServer, string>? FunctionLoader;
+
+    /// <summary>
+    /// Extra AUX fields written to every RDB (name -> value provider). Real Redis ignores unknown AUX fields, so files stay
+    /// loadable by Redis. Used to persist DummyRedis-only state such as search index definitions.
+    /// </summary>
+    public static readonly Dictionary<string, Func<RedisServer, string?>> AuxProviders = new();
+
+    /// <summary>Loaders for the AUX fields above (name -> loader). Called under lock while loading.</summary>
+    public static readonly Dictionary<string, Action<RedisServer, string>> AuxLoaders = new();
 }
 
 /// <summary>Per-server persistence statistics and state (server.Extensions["persistence"]).</summary>
@@ -55,6 +64,11 @@ public static class RdbPersistence
         w.WriteAux("ctime", DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture));
         w.WriteAux("used-mem", ServerCommands.UsedMemory(server).ToString(CultureInfo.InvariantCulture));
         w.WriteAux("aof-base", aofBase ? "1" : "0");
+        foreach (var (auxName, provider) in RdbHooks.AuxProviders)
+        {
+            var v = provider(server);
+            if (v != null) w.WriteAux(auxName, v);
+        }
 
         if (RdbHooks.FunctionsProvider != null)
         {
@@ -209,8 +223,12 @@ public static class RdbPersistence
                         r.ReadLen(); r.ReadLen(); r.ReadLen();
                         continue;
                     case Rdb.OpAux:
-                        r.ReadString(); r.ReadString();
+                    {
+                        var auxKey = r.ReadString();
+                        var auxVal = r.ReadString();
+                        if (RdbHooks.AuxLoaders.TryGetValue(auxKey, out var auxLoader)) auxLoader(server, auxVal);
                         continue;
+                    }
                     case Rdb.OpModuleAux:
                         r.ReadLen(); r.ReadLen(); r.ReadLen();
                         r.SkipModuleBody();

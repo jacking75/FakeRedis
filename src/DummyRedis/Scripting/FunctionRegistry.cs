@@ -102,46 +102,12 @@ public static class FunctionRegistry
     }
 
     // ---------------------------------------------------------------- DUMP / RESTORE
-    // DummyRedis-specific payload: "DRFUNC1\n" + for each library "<length>\n<code>", then "\n<checksum>".
-
-    private const string Magic = "DRFUNC1\n";
+    // Same payload format as real Redis (RDB FUNCTION2 opcodes + RDB version + CRC64), so payloads interoperate.
 
     public static string Dump(RedisServer server)
-    {
-        var sb = new StringBuilder(Magic);
-        foreach (var lib in ScriptingState.Get(server).Libraries)
-            sb.Append(lib.Code.Length.ToString(CultureInfo.InvariantCulture)).Append('\n').Append(lib.Code);
-        var body = sb.ToString();
-        return body + "\n" + Checksum(body).ToString(CultureInfo.InvariantCulture);
-    }
+        => DummyRedis.Persistence.RdbPersistence.CreateFunctionDump(ScriptingState.Get(server).Libraries.Select(l => l.Code));
 
-    private static long Checksum(string s)
-    {
-        long sum = 0;
-        foreach (var ch in s) sum = (sum * 31 + ch) % 1_000_000_007;
-        return sum;
-    }
-
-    private static List<string>? ParsePayload(string payload)
-    {
-        if (!payload.StartsWith(Magic)) return null;
-        int lastNl = payload.LastIndexOf('\n');
-        if (lastNl < Magic.Length - 1) return null;
-        var body = payload[..lastNl];
-        if (!long.TryParse(payload[(lastNl + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out var crc) || crc != Checksum(body)) return null;
-        var codes = new List<string>();
-        int pos = Magic.Length;
-        while (pos < body.Length)
-        {
-            int nl = body.IndexOf('\n', pos);
-            if (nl < 0 || !int.TryParse(body.AsSpan(pos, nl - pos), NumberStyles.None, CultureInfo.InvariantCulture, out var len)) return null;
-            pos = nl + 1;
-            if (len < 0 || pos + len > body.Length) return null;
-            codes.Add(body.Substring(pos, len));
-            pos += len;
-        }
-        return codes;
-    }
+    private static List<string> ParsePayload(string payload) => DummyRedis.Persistence.RdbPersistence.ParseFunctionDump(payload);
 
     /// <summary>FUNCTION RESTORE. policy: FLUSH, APPEND (default) or REPLACE.</summary>
     public static void Restore(RedisServer server, string payload, string policy = "APPEND")
@@ -150,7 +116,7 @@ public static class FunctionRegistry
         if (p is not ("FLUSH" or "APPEND" or "REPLACE"))
             throw new RedisException("ERR Wrong restore policy given, value should be either FLUSH, APPEND or REPLACE.");
         var state = ScriptingState.Get(server);
-        var codes = ParsePayload(payload) ?? throw new RedisException("ERR payload version or checksum are wrong");
+        var codes = ParsePayload(payload);
         var libs = new List<FunctionLibrary>();
         foreach (var code in codes)
         {
