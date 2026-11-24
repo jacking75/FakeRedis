@@ -102,7 +102,7 @@ public sealed class RedisServer
         if (cfg == "nothing") return;
         if (Array.IndexOf(levels, level) < Array.IndexOf(levels, cfg)) return;
         char mark = level switch { "debug" => '.', "verbose" => '-', "notice" => '*', _ => '#' };
-        var line = $"{Environment.ProcessId}:M {DateTime.Now:dd MMM yyyy HH:mm:ss.fff} {mark} {message}";
+        var line = $"{Environment.ProcessId}:M {DateTime.Now.ToString("dd MMM yyyy HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture)} {mark} {message}";
         LogWritten?.Invoke(line);
         var file = Config.Get("logfile");
         if (string.IsNullOrEmpty(file)) Console.WriteLine(line);
