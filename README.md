@@ -1,1 +1,116 @@
-# DummyRedis
+# FakeRedis
+
+개발용 가짜 Redis 서버입니다. .NET 11로 작성되어 Windows를 포함해 어디서든 설치 없이 실행 파일 하나로 띄울 수 있습니다.
+
+- **인터페이스는 진짜와 같게**: 최신 Redis(8.4 호환으로 보고)와 같은 명령어, 인자, 응답, 오류 메시지를 목표로 합니다. RESP2/RESP3를 모두 지원하므로 기존 Redis 클라이언트(StackExchange.Redis, redis-cli, ioredis, redis-py 등)를 그대로 붙이면 됩니다.
+- **성능은 가짜**: 개발용이라 데이터가 적다는 전제로 내부 구현은 가장 단순한 방식입니다(정렬 리스트, 전체 스캔, 정확한 카운트 등).
+- **기본은 메모리 저장**이고, 설정하면 실제 Redis와 같은 형식의 **RDB / AOF 파일**로 저장합니다.
+- **Lua 스크립트**(EVAL, Functions)를 지원합니다.
+- **내장 웹 UI**: 저장된 데이터를 보고 Redis 명령 없이 바로 수정할 수 있습니다.
+
+## 실행
+
+```bash
+# 소스에서 실행
+dotnet run --project src/FakeRedis
+
+# 옵션은 redis-server와 같은 방식 (설정 파일 + --이름 값)
+dotnet run --project src/FakeRedis -- --port 6380 --appendonly yes --dir ./data
+dotnet run --project src/FakeRedis -- ./redis.conf --loglevel verbose
+```
+
+- Redis 포트: `6379`
+- 웹 UI: <http://127.0.0.1:7379> (`--web-port 0`이면 끔, `--web-bind 0.0.0.0`이면 외부 접속 허용)
+
+### 실행 파일 만들기
+
+```bash
+# 런타임 포함 단일 실행 파일 (.NET 설치가 필요 없음, 약 110MB)
+dotnet publish src/FakeRedis -c Release -r win-x64 -o out      # Windows
+dotnet publish src/FakeRedis -c Release -r linux-x64 -o out    # Linux
+dotnet publish src/FakeRedis -c Release -r osx-arm64 -o out    # macOS
+
+# .NET 11 런타임이 설치된 환경용 (작은 파일)
+dotnet publish src/FakeRedis -c Release -r win-x64 --self-contained false -o out
+```
+
+## 지원 기능
+
+| 영역 | 내용 |
+|---|---|
+| 기본 자료형 | String, List, Hash(필드 TTL, HGETEX/HSETEX/HGETDEL 포함), Set, Sorted Set, Stream(컨슈머 그룹, 8.2 XDELEX/XACKDEL 포함), Bitmap(BITOP DIFF/ANDOR/ONE 포함), HyperLogLog(실제 HYLL 형식), Geo |
+| 8.4 String | `SET ... IFEQ/IFNE/IFDEQ/IFDNE`, `DIGEST`, `DELEX`, `MSETEX` |
+| 블로킹 | BLPOP, BRPOP, BLMOVE, BLMPOP, BZPOPMIN/MAX, BZMPOP, XREAD/XREADGROUP BLOCK, CLIENT UNBLOCK |
+| 트랜잭션 | MULTI/EXEC/DISCARD, WATCH/UNWATCH |
+| Pub/Sub | SUBSCRIBE/PSUBSCRIBE/SSUBSCRIBE, PUBLISH/SPUBLISH, PUBSUB, 키스페이스 알림(notify-keyspace-events) |
+| 스크립트 | EVAL/EVALSHA(_RO), SCRIPT *, FUNCTION *, FCALL(_RO), cjson/cmsgpack/bit/struct 라이브러리 |
+| 영속화 | RDB(버전 12, LZF/CRC64, 구버전 RDB 읽기), 멀티파트 AOF(manifest + base + incr), SAVE/BGSAVE/BGREWRITEAOF, save 지점, DUMP/RESTORE(실제 Redis와 페이로드 호환) |
+| 보안/관리 | AUTH/HELLO, ACL(규칙 언어, 셀렉터, ACL LOG), CLIENT *(트래킹/캐싱/PAUSE 포함), CONFIG, INFO, COMMAND *, MONITOR, SLOWLOG, LATENCY, MEMORY, DEBUG, OBJECT |
+| JSON | JSON.* 전체 (JSONPath `$`와 레거시 경로) |
+| 검색 | FT.CREATE/SEARCH/AGGREGATE/INFO/ALTER/ALIAS*/SUG*/DICT*/SYN*/SPELLCHECK, TEXT/TAG/NUMERIC/GEO/VECTOR(KNN) 필드. 전체 스캔 방식 |
+| 확률형 | BF.*, CF.*, CMS.*, TOPK.*, TDIGEST.* (내부는 정확한 계산) |
+| 시계열 | TS.* (집계, 컴팩션 규칙, 라벨 필터, MRANGE GROUPBY) |
+| 벡터 셋 | VADD/VSIM(FILTER 포함)/VREM/VEMB/VINFO 등 (전수 비교) |
+
+클러스터, 복제, 센티널은 지원하지 않습니다. `REPLICAOF`는 OK로 응답하지만 실제로 복제하지는 않고, `CLUSTER`는 실제 Redis처럼 "cluster support disabled" 오류를 돌려줍니다.
+
+## 파일 저장 (옵션)
+
+기본값은 메모리 전용입니다(`save ""`, `appendonly no`). Redis와 같은 설정으로 켭니다.
+
+```bash
+# RDB: 60초 동안 1회 이상 변경되면 dump.rdb 저장, 종료(Ctrl+C) 시에도 저장
+FakeRedis --dir ./data --save "60 1"
+
+# AOF: ./data/appendonlydir/ 아래 manifest + base + incr 파일
+FakeRedis --dir ./data --appendonly yes
+```
+
+파일은 실제 Redis와 같은 형식으로 읽고 씁니다. 실제 Redis 문서에 실린 DUMP 페이로드는 FakeRedis에서 RESTORE되는 것까지 확인했습니다. 반대 방향, 즉 FakeRedis가 만든 파일을 실제 Redis 8에 넣어 보는 검증은 아직 하지 않았습니다. 함수 라이브러리와 FT 인덱스 정의도 함께 저장됩니다. FT 인덱스 정의는 Redis가 무시하는 AUX 필드에 들어갑니다. 예외로 JSON, Bloom 같은 모듈 자료형은 FakeRedis 전용 형식이라 실제 Redis에서는 읽을 수 없습니다.
+
+## 웹 UI
+
+브라우저에서 `http://127.0.0.1:7379`를 엽니다.
+
+- **Browser**: DB 선택, 패턴/타입 검색, 키 목록과 TTL 표시
+  - 타입별 편집기: 문자열, 리스트, 해시(필드 TTL 포함), 셋, 정렬 셋, JSON. 스트림은 조회와 XADD를 지원하고, 그 밖의 모듈 타입은 조회만 할 수 있습니다.
+  - 새 키 만들기, TTL 변경, 이름 변경, 삭제, FLUSHDB
+  - DB 전체를 JSON으로 내보내고 가져오기
+- **Console**: 아무 Redis 명령이나 실행합니다. 결과는 redis-cli 형식으로 보여주며 RESP2/RESP3를 고를 수 있습니다.
+- **Monitor**: 실행되는 명령을 실시간으로 보여줍니다.
+- **Info**: `INFO everything` 결과를 보여줍니다.
+
+웹 UI의 수정은 내부적으로 Redis 명령으로 실행됩니다. 그래서 WATCH 무효화, 키스페이스 알림, 블로킹 클라이언트 깨우기, AOF 기록이 클라이언트가 명령을 보낸 것과 똑같이 일어납니다.
+
+### REST API
+
+| 메서드 | 경로 | 설명 |
+|---|---|---|
+| GET | `/api/server` | 서버 요약, DB별 키 수 |
+| GET | `/api/keys?db=0&pattern=*&type=hash` | 키 목록 |
+| GET | `/api/key?db=0&key=user:1` | 키 상세(타입, TTL, 값) |
+| PUT | `/api/key` | `{db, key, type, value, ttlMs}` 값 전체 교체/생성 |
+| DELETE | `/api/key?db=0&key=...` | 삭제 |
+| POST | `/api/key/ttl` | `{db, key, ttlMs}` (-1이면 PERSIST) |
+| POST | `/api/key/rename` | `{db, key, newKey}` |
+| POST | `/api/command` | `{db, line: "HSET h f v"}` 또는 `{db, args: [...]}` |
+| GET/POST | `/api/export?db=0`, `/api/import` | JSON 내보내기/가져오기 |
+| GET | `/api/monitor` | 실행 명령 실시간 스트림(SSE) |
+
+## 실제 Redis와 다른 점
+
+- 내부 알고리즘은 흉내 내지 않습니다. 예를 들어 Bloom 필터는 거짓 양성이 없고, CMS/TopK/t-digest는 정확한 값을 내며, 검색과 벡터 유사도는 전수 비교입니다. 그래서 확률형 명령의 결과값이 실제 Redis와 조금 다를 수 있습니다.
+- HSCAN/SSCAN/ZSCAN은 한 번에 전체를 돌려줍니다(커서 0). 작은 컬렉션에서 실제 Redis가 하는 동작과 같습니다. 키 공간 SCAN은 커서로 페이지를 나눕니다.
+- BGSAVE와 BGREWRITEAOF는 백그라운드가 아니라 즉시(동기로) 실행되고, 응답 문구만 Redis와 같습니다.
+- Lua는 MoonSharp(Lua 5.2 기반)를 쓰고 Lua 5.1 함수를 보충했습니다. 일부 Lua 오류 문구와 숫자를 문자열로 바꾸는 형식은 실제 Redis(Lua 5.1)와 다를 수 있습니다.
+- `save`의 기본값은 비어 있습니다. 실제 Redis는 설정 파일이 없으면 `3600 1 300 100 60 10000`입니다. 기본은 메모리 전용으로 쓰려고 바꾼 것입니다.
+- 실제 Redis 8.x에서 확인하지 못하고 Redis 소스와 문서를 바탕으로 맞춘 응답 형식과 오류 문구가 일부 있습니다. 특히 FT.*, TS.*, 8.2/8.4 신규 옵션이 그렇습니다. 다른 점을 발견하면 이슈로 알려 주세요.
+
+## 개발
+
+```bash
+dotnet build
+dotnet test        # 268개 테스트 (in-process 서버 + 원시 RESP 클라이언트 + StackExchange.Redis)
+```
+
+구조와 코딩 규칙(명령어 추가 방법, DB 접근 규칙, 블로킹, AOF 전파)은 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)에 있습니다.

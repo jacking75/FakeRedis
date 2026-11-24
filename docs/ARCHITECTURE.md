@@ -1,6 +1,6 @@
-# DummyRedis architecture & conventions
+# FakeRedis architecture & conventions
 
-DummyRedis is a **development-only** Redis server written in .NET 11. Goals, in priority order:
+FakeRedis is a **development-only** Redis server written in .NET 11. Goals, in priority order:
 
 1. Same commands, arguments, replies and error messages as the latest Redis (8.x), including the
    modules bundled in Redis 8 (JSON, Search/Query, TimeSeries, probabilistic, vector sets).
@@ -16,7 +16,7 @@ visible behaviour (replies, errors, file formats) must match Redis. Cluster, rep
 ## Layout
 
 ```
-src/DummyRedis/
+src/FakeRedis/
   Program.cs                 entry point, redis-server style args (config file + --name value)
   Util/RStr.cs               binary-string helpers, Redis number parsing/formatting, glob matching
   Protocol/                  Reply model (Reply.cs), RESP2/3 writer, request reader
@@ -25,7 +25,7 @@ src/DummyRedis/
   Storage/                   Database, RedisObject + core types (RString, RList, RHash, RSet, RZSet, RStream)
   Commands/                  command handlers grouped by family (one static class per family)
   Web/                       web UI / REST API
-tests/DummyRedis.Tests/      xUnit tests; TestServer starts an in-process server on a random port
+tests/FakeRedis.Tests/      xUnit tests; TestServer starts an in-process server on a random port
 ```
 
 ## Binary strings
