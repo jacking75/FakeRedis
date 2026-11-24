@@ -27,7 +27,8 @@ public sealed class MapReply(IReadOnlyList<KeyValuePair<Reply, Reply>> items) : 
 public sealed class SetReply(IReadOnlyList<Reply> items) : Reply { public IReadOnlyList<Reply> Items { get; } = items; }
 
 /// <summary>RESP3 double; bulk string in RESP2.</summary>
-public sealed class DoubleReply(double value) : Reply { public double Value { get; } = value; }
+/// <summary>Optional <see cref="Text"/> overrides the textual form (e.g. GEOPOS human long doubles).</summary>
+public sealed class DoubleReply(double value, string? text = null) : Reply { public double Value { get; } = value; public string? Text { get; } = text; }
 
 /// <summary>RESP3 boolean; integer 1/0 in RESP2.</summary>
 public sealed class BoolReply(bool value) : Reply { public bool Value { get; } = value; }

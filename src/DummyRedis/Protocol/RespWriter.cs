@@ -50,8 +50,8 @@ public static class RespWriter
                 foreach (var item in p.Items) Write(w, item, protocol);
                 break;
             case DoubleReply d:
-                if (r3) Line(w, ',', RStr.FormatDouble(d.Value));
-                else Bulk(w, '$', RStr.FormatDouble(d.Value));
+                if (r3) Line(w, ',', d.Text ?? RStr.FormatDouble(d.Value));
+                else Bulk(w, '$', d.Text ?? RStr.FormatDouble(d.Value));
                 break;
             case BoolReply bo:
                 if (r3) Raw(w, bo.Value ? "#t\r\n" : "#f\r\n");
