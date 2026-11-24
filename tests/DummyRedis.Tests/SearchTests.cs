@@ -202,6 +202,21 @@ public class SearchTests : IDisposable
     }
 
     [Fact]
+    public void Resp3AggregateFilterAndErrors()
+    {
+        Movies();
+        Assert.Equal("+OK", _c.Call("FT.CREATE", "recent", "PREFIX", "1", "movie:", "FILTER", "@year > 1979", "SCHEMA", "title", "TEXT", "year", "NUMERIC"));
+        Assert.Equal("[:2, movie:2, movie:3]", _c.Call("FT.SEARCH", "recent", "*", "NOCONTENT", "SORTBY", "year"));
+        Assert.Equal("-Property `nope` not loaded nor in schema", _c.Call("FT.SEARCH", "idx", "*", "SORTBY", "nope"));
+        Assert.StartsWith("-Unknown argument `BOGUS`", _c.Call("FT.SEARCH", "idx", "*", "BOGUS"));
+        Assert.Equal("-Bad arguments for REDUCE: No such reducer `NOPE`", _c.Call("FT.AGGREGATE", "idx", "*", "GROUPBY", "0", "REDUCE", "NOPE", "0"));
+        _c.Call("HELLO", "3");
+        Assert.Equal("{attributes: [], warning: [], total_results: :1, format: +STRING, results: [{extra_attributes: {n: 3}, values: []}]}",
+            _c.Call("FT.AGGREGATE", "idx", "*", "GROUPBY", "0", "REDUCE", "COUNT", "0", "AS", "n"));
+        Assert.Equal("{results: {strr: [{star: ,0.3333333333333333}]}}", _c.Call("FT.SPELLCHECK", "idx", "strr"));
+    }
+
+    [Fact]
     public void Suggestions()
     {
         Assert.Equal(":1", _c.Call("FT.SUGADD", "ac", "hello world", "1"));

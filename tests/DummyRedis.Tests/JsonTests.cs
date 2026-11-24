@@ -145,6 +145,24 @@ public class JsonTests : IDisposable
     }
 
     [Fact]
+    public void MergeAndNestedSetEdgeCases()
+    {
+        Assert.Equal("-ERR new objects must be created at the root", _c.Call("JSON.MERGE", "m", "$.a", "1"));
+        Assert.Equal("+OK", _c.Call("JSON.MERGE", "m", "$", "{\"a\":{\"b\":1,\"c\":null}}"));
+        Assert.Equal("{\"a\":{\"b\":1}}", _c.Call("JSON.GET", "m"));
+        Assert.Equal("+OK", _c.Call("JSON.MERGE", "m", "$.a.d", "[1,2]"));
+        Assert.Equal("+OK", _c.Call("JSON.MERGE", "m", "$.a.b", "null"));
+        Assert.Equal("{\"a\":{\"d\":[1,2]}}", _c.Call("JSON.GET", "m"));
+        Assert.Equal("+OK", _c.Call("JSON.SET", "m", ".a.e", "{\"x\":true}"));
+        Assert.Equal("+OK", _c.Call("JSON.SET", "m", "$..x", "false"));
+        Assert.Equal("{\"a\":{\"d\":[1,2],\"e\":{\"x\":false}}}", _c.Call("JSON.GET", "m"));
+        Assert.Equal("+OK", _c.Call("JSON.SET", "m", "$.a.d[0]", "\"z\""));
+        Assert.Equal("[\"z\",2]", _c.Call("JSON.GET", "m", ".a.d"));
+        Assert.Equal("-ERR Path '.nope' does not exist", _c.Call("JSON.GET", "m", ".a", ".nope"));
+        Assert.Equal("ReJSON-RL", _c.Call("TYPE", "m").TrimStart('+'));
+    }
+
+    [Fact]
     public void ModulePayloadRoundTrip()
     {
         var doc = new RJson(JsonParser.Parse("{\"a\":[1,2.5,\"x\"]}"));
