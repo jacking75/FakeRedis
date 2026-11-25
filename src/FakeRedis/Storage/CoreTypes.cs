@@ -4,10 +4,12 @@ namespace FakeRedis.Storage;
 public sealed class RString(string value) : RedisObject
 {
     public string Value = value;
+    /// <summary>Modified in place (APPEND, SETRANGE, SETBIT, HLL...): Redis keeps such values "raw" whatever their length.</summary>
+    public bool Raw;
     public override string TypeName => "string";
     public override string Encoding =>
-        Value.Length <= 20 && RStr.TryParseLong(Value, out _) ? "int" : Value.Length <= 44 ? "embstr" : "raw";
-    public override RedisObject Clone() => new RString(Value);
+        Raw ? "raw" : Value.Length <= 20 && RStr.TryParseLong(Value, out _) ? "int" : Value.Length <= 44 ? "embstr" : "raw";
+    public override RedisObject Clone() => new RString(Value) { Raw = Raw };
     public override long ApproxMemory => 56 + Value.Length;
 }
 
@@ -30,12 +32,16 @@ public sealed class RHash : RedisObject
     public Dictionary<string, long> FieldExpires = new(StringComparer.Ordinal);
 
     public override string TypeName => "hash";
+    /// <summary>A field TTL was set once: Redis keeps the listpack hash as "listpackex" from then on.</summary>
+    public bool UsedFieldTtl;
+
     public override string Encoding =>
         Fields.Count <= 128 && Fields.All(kv => kv.Key.Length <= 64 && kv.Value.Length <= 64)
-            ? (FieldExpires.Count > 0 ? "listpackex" : "listpack") : "hashtable";
+            ? (FieldExpires.Count > 0 || UsedFieldTtl ? "listpackex" : "listpack") : "hashtable";
     public override bool IsEmpty => Fields.Count == 0;
     public override RedisObject Clone() => new RHash
     {
+        UsedFieldTtl = UsedFieldTtl,
         Fields = new Dictionary<string, string>(Fields, StringComparer.Ordinal),
         FieldExpires = new Dictionary<string, long>(FieldExpires, StringComparer.Ordinal)
     };
@@ -74,6 +80,24 @@ public sealed class RSet : RedisObject
         }
     }
     public override bool IsEmpty => Members.Count == 0;
+
+    /// <summary>Reply order: an intset is sorted by value in Redis, other small sets keep insertion order.</summary>
+    public List<string> InOrder() => SortIfIntset(Members.ToList());
+
+    /// <summary>Sorts integer-only results the way a Redis intset would hold them (at most 512 entries).</summary>
+    public static List<string> SortIfIntset(List<string> members)
+    {
+        var nums = new List<long>(members.Count);
+        foreach (var m in members)
+        {
+            if (!RStr.TryParseLong(m, out var n)) return members;
+            nums.Add(n);
+        }
+        if (members.Count > 512) return members;
+        nums.Sort();
+        return nums.Select(RStr.FormatLong).ToList();
+    }
+
     public override RedisObject Clone() => new RSet { Members = new HashSet<string>(Members, StringComparer.Ordinal) };
     public override long ApproxMemory => 64 + Members.Sum(m => (long)m.Length + 16);
 }
@@ -114,6 +138,7 @@ public sealed class RZSet : RedisObject
     /// <summary>Adds or updates. Returns true if the member is new.</summary>
     public bool Add(string member, double score)
     {
+        if (score == 0) score = 0; // -0 -> 0: Redis stores listpack scores via double2ll (skiplist -0 ignored)
         bool isNew = true;
         if (Scores.TryGetValue(member, out var old))
         {

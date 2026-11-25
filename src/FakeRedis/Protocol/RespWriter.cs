@@ -69,6 +69,9 @@ public static class RespWriter
                 if (r3) Line(w, '(', bn.Value);
                 else Bulk(w, '$', bn.Value);
                 break;
+            case SequenceReply sq:
+                foreach (var item in sq.Items) Write(w, item, protocol);
+                break;
             case NoReply:
                 break;
             case BlockedReply:

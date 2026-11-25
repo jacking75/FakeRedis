@@ -249,7 +249,7 @@ public sealed class RedisServer
         }
 
         // RESP2 pub/sub context
-        if (client.InPubSubContext && !inScript && !PubSubAllowed.Contains(cmd.Parent?.Name ?? cmd.Name))
+        if (client.InPubSubContext && !inScript && !inMulti && !PubSubAllowed.Contains(cmd.Parent?.Name ?? cmd.Name))
         {
             cmd.RejectedCalls++;
             return CountError(R.Err($"ERR Can't execute '{cmd.Name}': only (P|S)SUBSCRIBE / (P|S)UNSUBSCRIBE / PING / QUIT / RESET are allowed in this context"));
@@ -345,7 +345,9 @@ public sealed class RedisServer
     // ---------------- MONITOR ----------------
     private void FeedMonitors(Client client, IReadOnlyList<string> args, CommandInfo cmd)
     {
-        if (cmd.HasFlag("skip_monitor") || cmd.HasFlag("admin")) return;
+        // EVAL/FCALL are skip_monitor but Redis feeds them explicitly so they show before the script's commands
+        bool scriptCall = (cmd.Parent?.Name ?? cmd.Name) is "eval" or "evalsha" or "eval_ro" or "evalsha_ro" or "fcall" or "fcall_ro";
+        if ((cmd.HasFlag("skip_monitor") && !scriptCall) || cmd.HasFlag("admin")) return;
         var monitors = Clients.Values.Where(c => c.IsMonitor).ToList();
         if (monitors.Count == 0) return;
         args = RedactArgs(args);
@@ -389,12 +391,6 @@ public sealed class RedisServer
             if (_watchers.TryGetValue(k, out var set)) { set.Remove(c); if (set.Count == 0) _watchers.Remove(k); }
         c.Watched.Clear();
         c.DirtyCas = false;
-    }
-
-    internal void InvalidateWatchersOfDb(Database db)
-    {
-        foreach (var ((d, _), set) in _watchers)
-            if (d == db.Index) foreach (var c in set) c.DirtyCas = true;
     }
 
     /// <summary>Marks every WATCH on any key as dirty (FLUSHALL, SWAPDB...).</summary>
@@ -480,14 +476,15 @@ public sealed class RedisServer
     public void FlushAll()
     {
         foreach (var db in Databases) db.Clear();
-        InvalidateAllWatchers();
     }
 
     public void SwapDb(int a, int b)
     {
         Databases[a].SwapWith(Databases[b]);
-        InvalidateAllWatchers(a);
-        InvalidateAllWatchers(b);
+        // touchAllWatchedKeysInDb: a WATCH in either db is dirty only if the key exists in one of the two dbs
+        foreach (var ((d, key), set) in _watchers)
+            if ((d == a || d == b) && (Databases[a].RawDict.ContainsKey(key) || Databases[b].RawDict.ContainsKey(key)))
+                foreach (var c in set) c.DirtyCas = true;
         // wake clients blocked on either db
         foreach (var ((d, _), list) in _blockedOnKey)
             if (d == a || d == b) foreach (var c in list) c.BlockSignal?.TrySetResult(true);

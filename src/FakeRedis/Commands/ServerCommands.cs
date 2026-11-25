@@ -21,7 +21,7 @@ public static class ServerCommands
         ("stats", "default", StatsSection),
         ("replication", "default", ReplicationSection),
         ("cpu", "default", CpuSection),
-        ("modules", "default", _ => []),
+        ("modules", "default", ConnectionCommands.ModulesInfo),
         ("commandstats", "all", CommandStatsSection),
         ("errorstats", "default", ErrorStatsSection),
         ("cluster", "default", _ => [("cluster_enabled", "0")]),
@@ -375,7 +375,7 @@ public static class ServerCommands
     [RedisCommand("config|set", -4, "admin noscript loading stale", Group = "server", Summary = "Sets configuration parameters in-flight.", Since = "2.0.0")]
     public static Reply ConfigSet(CommandContext ctx)
     {
-        if ((ctx.Argc - 2) % 2 != 0) throw new RedisException(Errors.WrongArgs("config|set"));
+        if ((ctx.Argc - 2) % 2 != 0) throw new RedisException(Errors.Syntax);
         var cfg = ctx.Server.Config;
         var pairs = new List<(string, string)>();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

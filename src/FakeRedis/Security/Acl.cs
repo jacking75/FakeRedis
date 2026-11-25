@@ -84,6 +84,8 @@ public sealed class AclStore
     [
         "keyspace", "read", "write", "set", "sortedset", "list", "hash", "string", "bitmap", "hyperloglog", "geo", "stream",
         "pubsub", "admin", "fast", "slow", "blocking", "dangerous", "connection", "transaction", "scripting",
+        // Redis 8 module categories (order after "scripting" is an assumption)
+        "search", "json", "timeseries", "bloom", "cuckoo", "topk", "cms", "tdigest",
     ];
 
     public RedisServer Server { get; }
@@ -409,10 +411,12 @@ public sealed class AclStore
         }
         if (!s.AllKeys)
         {
-            var need = cmd.IsWrite ? KeyPerm.Write : KeyPerm.Read;
             foreach (var pos in cmd.GetKeyPositions(args))
             {
                 var key = args[pos];
+                // ACLSelectorCheckKey: access -> read, insert/delete/update -> write, neither -> any pattern
+                var flags = KeySpec.FlagsAt(cmd, args, pos);
+                var need = (flags.Contains("access") ? KeyPerm.Read : 0) | (flags.Any(f => f is "insert" or "delete" or "update") ? KeyPerm.Write : 0);
                 if (!s.Keys.Any(k => (k.Perm & need) == need && RStr.GlobMatch(k.Pattern, key)))
                 {
                     obj = key;

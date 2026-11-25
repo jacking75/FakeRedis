@@ -175,17 +175,17 @@ public static class HashCommands
     [RedisCommand("hincrbyfloat", 4, "write denyoom fast", 1, 1, 1, Group = "hash", Since = "2.6.0", Summary = "Increments the floating point value of a field by a number. Uses 0 as initial value if the field doesn't exist.")]
     public static Reply HIncrByFloat(CommandContext ctx)
     {
-        double incr = ctx.ArgDouble(3);
-        if (double.IsNaN(incr) || double.IsInfinity(incr)) throw new RedisException("ERR value is NaN or Infinity");
+        if (!LongDouble.TryParse(ctx.Arg(3), out var incr)) throw new RedisException(Errors.NotFloat);
+        if (!incr.IsFinite) throw new RedisException("ERR value is NaN or Infinity");
         var key = ctx.Arg(1);
         var field = ctx.Arg(2);
         var existing = GetHash(ctx, key, true);
-        double cur = 0;
-        if (existing != null && existing.Fields.TryGetValue(field, out var s) && (!RStr.TryParseDouble(s, out cur) || s.Contains(' ')))
+        LongDouble cur = default;
+        if (existing != null && existing.Fields.TryGetValue(field, out var s) && !LongDouble.TryParse(s, out cur))
             throw new RedisException("ERR hash value is not a float");
-        double nv = cur + incr;
-        if (double.IsNaN(nv) || double.IsInfinity(nv)) throw new RedisException("ERR increment would produce NaN or Infinity");
-        var str = RStr.FormatLongDouble(nv);
+        var nv = cur + incr;
+        if (!nv.IsFinite) throw new RedisException("ERR increment would produce NaN or Infinity");
+        var str = nv.ToHumanString();
         var h = GetOrCreateHash(ctx, key);
         SetField(h, field, str, keepTtl: true);
         ctx.Notify(NotifyFlags.Hash, "hincrbyfloat", key);
@@ -300,7 +300,7 @@ public static class HashCommands
                 res.Add(R.Int(2));
                 continue;
             }
-            h.FieldExpires[f] = at;
+            h.FieldExpires[f] = at; h.UsedFieldTtl = true;
             updated.Add(f);
             res.Add(R.One);
         }
@@ -327,16 +327,16 @@ public static class HashCommands
         return R.Arr(res);
     }
 
-    [RedisCommand("hexpire", -6, "write fast", 1, 1, 1, Group = "hash", Since = "7.4.0", Summary = "Set expiry for hash field using relative time to expire (seconds)", Complexity = "O(N) where N is the number of specified fields")]
+    [RedisCommand("hexpire", -6, "write denyoom fast", 1, 1, 1, Group = "hash", Since = "7.4.0", Summary = "Set expiry for hash field using relative time to expire (seconds)", Complexity = "O(N) where N is the number of specified fields")]
     public static Reply HExpire(CommandContext ctx) => HExpireGeneric(ctx, true, true);
 
-    [RedisCommand("hpexpire", -6, "write fast", 1, 1, 1, Group = "hash", Since = "7.4.0", Summary = "Set expiry for hash field using relative time to expire (milliseconds)", Complexity = "O(N) where N is the number of specified fields")]
+    [RedisCommand("hpexpire", -6, "write denyoom fast", 1, 1, 1, Group = "hash", Since = "7.4.0", Summary = "Set expiry for hash field using relative time to expire (milliseconds)", Complexity = "O(N) where N is the number of specified fields")]
     public static Reply HPExpire(CommandContext ctx) => HExpireGeneric(ctx, true, false);
 
-    [RedisCommand("hexpireat", -6, "write fast", 1, 1, 1, Group = "hash", Since = "7.4.0", Summary = "Set expiry for hash field using an absolute Unix timestamp (seconds)", Complexity = "O(N) where N is the number of specified fields")]
+    [RedisCommand("hexpireat", -6, "write denyoom fast", 1, 1, 1, Group = "hash", Since = "7.4.0", Summary = "Set expiry for hash field using an absolute Unix timestamp (seconds)", Complexity = "O(N) where N is the number of specified fields")]
     public static Reply HExpireAt(CommandContext ctx) => HExpireGeneric(ctx, false, true);
 
-    [RedisCommand("hpexpireat", -6, "write fast", 1, 1, 1, Group = "hash", Since = "7.4.0", Summary = "Set expiry for hash field using an absolute Unix timestamp (milliseconds)", Complexity = "O(N) where N is the number of specified fields")]
+    [RedisCommand("hpexpireat", -6, "write denyoom fast", 1, 1, 1, Group = "hash", Since = "7.4.0", Summary = "Set expiry for hash field using an absolute Unix timestamp (milliseconds)", Complexity = "O(N) where N is the number of specified fields")]
     public static Reply HPExpireAt(CommandContext ctx) => HExpireGeneric(ctx, false, false);
 
     private static Reply HTtlGeneric(CommandContext ctx, bool seconds, bool absolute)
@@ -462,7 +462,7 @@ public static class HashCommands
             if (at != null)
             {
                 if (at.Value <= ctx.NowMs) { DeleteField(h, f); deleted.Add(f); }
-                else { h.FieldExpires[f] = at.Value; expired.Add(f); }
+                else { h.FieldExpires[f] = at.Value; h.UsedFieldTtl = true; expired.Add(f); }
             }
             else if (persist && h.FieldExpires.Remove(f)) persisted.Add(f);
         }
@@ -547,6 +547,7 @@ public static class HashCommands
             else
             {
                 foreach (var f in fields) h.FieldExpires[f] = at.Value;
+                h.UsedFieldTtl = true;
                 ctx.Notify(NotifyFlags.Hash, "hexpire", key);
                 var p = new List<string> { "HSETEX", key };
                 if (fnx) p.Add("FNX");

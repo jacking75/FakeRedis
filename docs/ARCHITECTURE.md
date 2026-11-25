@@ -55,6 +55,10 @@ public static class FooCommands
 * Subcommands: `"config|get"` (arity counts the parent: `CONFIG GET p` => 3). The container is created automatically.
 * Arity/flags/key specs follow `COMMAND INFO` of real Redis. Use `KeysMethod` when keys are not a simple range
   (e.g. `numkeys` commands).
+* Key specs and command tips (COMMAND INFO, GETKEYSANDFLAGS, ACL key permissions) come from
+  `Server/KeySpecTable.cs`; CONFIG parameter types, bounds and mutability from `Server/ConfigTypeTable.cs`. Both are
+  generated from a real Redis by `python tools/gen_redis_tables.py [host] [port]`. Commands or parameters missing from
+  the tables (newer than the generating server, modules) fall back to approximations.
 * Errors: `throw new RedisException("ERR ...")` or return `R.Err(...)`. Use the exact Redis text. Common texts are in
   `Errors` (`Errors.WrongType`, `Errors.Syntax`, `Errors.NotInteger`, `Errors.NotFloat`...).
 * Argument helpers: `ctx.ArgLong(i)`, `ctx.ArgDouble(i)`, `ctx.ArgIs(i, "WITHSCORES")`, `ctx.ArgTimeoutSeconds(i)`.
@@ -63,7 +67,7 @@ public static class FooCommands
   downgrades to RESP2 automatically. Check `ctx.Client.Protocol` only when Redis replies differently per protocol in
   a way the automatic downgrade does not cover (e.g. ZSCORE-style doubles are bulk strings in RESP2: `R.Dbl` handles that).
 * Numbers: `RStr.TryParseLong` (strict like Redis), `RStr.TryParseDouble`, `RStr.FormatDouble` (scores),
-  `RStr.FormatLongDouble` (INCRBYFLOAT style).
+  `LongDouble` (exact x87 long double parse/add/print for INCRBYFLOAT-style commands).
 
 ### Database access rules (important)
 

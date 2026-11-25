@@ -176,7 +176,9 @@ public class AclTests : IDisposable
         Assert.Contains(" user=alice ", entries[2]);
         Assert.Contains("entry-id, :0, timestamp-created, :", entries[2]);
         Assert.StartsWith("[[count, :1, reason, auth", _c.Call("ACL", "LOG", "1"));
-        Assert.Equal("-ERR value is out of range, must be positive", _c.Call("ACL", "LOG", "0"));
+        Assert.Equal("[]", _c.Call("ACL", "LOG", "0"));
+        Assert.Equal("-ERR value is out of range, must be positive", _c.Call("ACL", "LOG", "-1"));
+        Assert.Equal("-ERR value is not an integer or out of range", _c.Call("ACL", "LOG", "abc"));
         Assert.Equal("+OK", _c.Call("ACL", "LOG", "RESET"));
         Assert.Equal("[]", _c.Call("ACL", "LOG"));
 
@@ -237,7 +239,7 @@ public class AclTests : IDisposable
     public void CatAndGenPass()
     {
         var cats = _c.Call("ACL", "CAT");
-        Assert.Equal("[keyspace, read, write, set, sortedset, list, hash, string, bitmap, hyperloglog, geo, stream, pubsub, admin, fast, slow, blocking, dangerous, connection, transaction, scripting]", cats);
+        Assert.Equal("[keyspace, read, write, set, sortedset, list, hash, string, bitmap, hyperloglog, geo, stream, pubsub, admin, fast, slow, blocking, dangerous, connection, transaction, scripting, search, json, timeseries, bloom, cuckoo, topk, cms, tdigest]", cats);
         var dangerous = _c.Call("ACL", "CAT", "dangerous");
         Assert.Contains("flushall", dangerous);
         Assert.Contains("config|set", dangerous);

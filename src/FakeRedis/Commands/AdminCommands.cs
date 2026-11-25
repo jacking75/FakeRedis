@@ -222,7 +222,7 @@ public static class AdminCommands
     {
         var st = AdminState.Of(ctx.Server);
         long count = 10;
-        if (ctx.Argc > 3) throw new RedisException(Errors.WrongArgs("slowlog|get"));
+        if (ctx.Argc > 3) throw new RedisException($"ERR unknown subcommand or wrong number of arguments for '{ctx.Arg(1)}'. Try SLOWLOG HELP.");
         if (ctx.Argc == 3)
         {
             if (!RStr.TryParseLong(ctx.Arg(2), out count) || count < -1) throw new RedisException("ERR count should be greater than or equal to -1");

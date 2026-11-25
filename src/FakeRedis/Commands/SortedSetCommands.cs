@@ -244,7 +244,7 @@ public static class SortedSetCommands
 
     private static Reply ZRankGeneric(CommandContext ctx, bool rev)
     {
-        if (ctx.Argc > 4) throw new RedisException(Errors.Syntax);
+        if (ctx.Argc > 4) throw new RedisException(Errors.WrongArgs(ctx.Command.Name));
         bool withScore = false;
         if (ctx.Argc == 4)
         {
@@ -275,7 +275,6 @@ public static class SortedSetCommands
         int minIdx = keyIdx + 1, maxIdx = keyIdx + 2;
         bool withScores = false;
         long offset = 0, limit = -1;
-        bool hasLimit = false;
         bool rev = reverse ?? false;
         bool dirAuto = reverse == null;
         for (int j = keyIdx + 3; j < ctx.Argc; j++)
@@ -286,7 +285,6 @@ public static class SortedSetCommands
             {
                 offset = ctx.ArgLong(j + 1);
                 limit = ctx.ArgLong(j + 2);
-                hasLimit = true;
                 j += 2;
             }
             else if (dirAuto && ctx.ArgIs(j, "REV")) { rev = true; dirAuto = false; }
@@ -295,7 +293,7 @@ public static class SortedSetCommands
             else throw new RedisException(Errors.Syntax);
         }
         if (rangeType == RangeType.Auto) rangeType = RangeType.Rank;
-        if (hasLimit && rangeType == RangeType.Rank)
+        if (limit != -1 && rangeType == RangeType.Rank) // Redis checks only the count (LIMIT x -1 is accepted)
             throw new RedisException("ERR syntax error, LIMIT is only supported in combination with either BYSCORE or BYLEX");
         if (withScores && rangeType == RangeType.Lex)
             throw new RedisException("ERR syntax error, WITHSCORES not supported in combination with BYLEX");
@@ -706,13 +704,13 @@ public static class SortedSetCommands
     [RedisCommand("zintercard", -3, "readonly", Group = "sorted-set", Since = "7.0.0", KeysMethod = nameof(NumKeysAt1), Summary = "Returns the number of members of the intersect of multiple sorted sets.", Complexity = "O(N*K)")]
     public static Reply ZInterCard(CommandContext ctx) => ZSetOpGeneric(ctx, null, 1, SetOp.Inter, true);
 
-    [RedisCommand("zunionstore", -4, "write denyoom", Group = "sorted-set", Since = "2.0.0", KeysMethod = nameof(NumKeysAt2WithDst), Summary = "Stores the union of multiple sorted sets in a key.", Complexity = "O(N)+O(M log(M))")]
+    [RedisCommand("zunionstore", -4, "write denyoom", 1, 1, 1, Group = "sorted-set", Since = "2.0.0", KeysMethod = nameof(NumKeysAt2WithDst), Summary = "Stores the union of multiple sorted sets in a key.", Complexity = "O(N)+O(M log(M))")]
     public static Reply ZUnionStore(CommandContext ctx) => ZSetOpGeneric(ctx, ctx.Arg(1), 2, SetOp.Union, false);
 
-    [RedisCommand("zinterstore", -4, "write denyoom", Group = "sorted-set", Since = "2.0.0", KeysMethod = nameof(NumKeysAt2WithDst), Summary = "Stores the intersect of multiple sorted sets in a key.", Complexity = "O(N*K)+O(M*log(M))")]
+    [RedisCommand("zinterstore", -4, "write denyoom", 1, 1, 1, Group = "sorted-set", Since = "2.0.0", KeysMethod = nameof(NumKeysAt2WithDst), Summary = "Stores the intersect of multiple sorted sets in a key.", Complexity = "O(N*K)+O(M*log(M))")]
     public static Reply ZInterStore(CommandContext ctx) => ZSetOpGeneric(ctx, ctx.Arg(1), 2, SetOp.Inter, false);
 
-    [RedisCommand("zdiffstore", -4, "write denyoom", Group = "sorted-set", Since = "6.2.0", KeysMethod = nameof(NumKeysAt2WithDst), Summary = "Stores the difference of multiple sorted sets in a key.", Complexity = "O(L + (N-K)log(N))")]
+    [RedisCommand("zdiffstore", -4, "write denyoom", 1, 1, 1, Group = "sorted-set", Since = "6.2.0", KeysMethod = nameof(NumKeysAt2WithDst), Summary = "Stores the difference of multiple sorted sets in a key.", Complexity = "O(L + (N-K)log(N))")]
     public static Reply ZDiffStore(CommandContext ctx) => ZSetOpGeneric(ctx, ctx.Arg(1), 2, SetOp.Diff, false);
 
     // ---------------- scan ----------------

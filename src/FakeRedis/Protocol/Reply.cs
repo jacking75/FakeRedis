@@ -45,6 +45,12 @@ public sealed class BigNumberReply(string value) : Reply { public string Value {
 /// <summary>RESP3 push (out-of-band); array in RESP2.</summary>
 public sealed class PushReply(IReadOnlyList<Reply> items) : Reply { public IReadOnlyList<Reply> Items { get; } = items; }
 
+/// <summary>
+/// Several replies written back to back (e.g. SUBSCRIBE a b). Inside an EXEC array it still counts as one element,
+/// exactly like Redis, whose EXEC header is the number of queued commands.
+/// </summary>
+public sealed class SequenceReply(IReadOnlyList<Reply> items) : Reply { public IReadOnlyList<Reply> Items { get; } = items; }
+
 /// <summary>Handler already sent its output directly (e.g. SUBSCRIBE pushes). Nothing more is written.</summary>
 public sealed class NoReply : Reply { public static readonly NoReply Instance = new(); private NoReply() { } }
 

@@ -77,17 +77,15 @@ public sealed class Database(RedisServer server, int index)
     }
 
     /// <summary>Typed read. Returns null if missing; throws WRONGTYPE if the key holds another type.</summary>
-    public T? Get<T>(string key) where T : RedisObject
-    {
-        var o = Lookup(key);
-        if (o == null) return null;
-        return o as T ?? throw new RedisException(Errors.WrongType);
-    }
+    public T? Get<T>(string key) where T : RedisObject => Typed<T>(Lookup(key));
 
-    /// <summary>Typed read for modification. Marks the key modified if it exists.</summary>
+    private static T? Typed<T>(RedisObject? o) where T : RedisObject
+        => o == null ? null : o as T ?? throw new RedisException(Errors.WrongType);
+
+    /// <summary>Typed read for modification. Marks the key modified if it exists. Like lookupKeyWrite: no hit/miss stats, no keymiss event.</summary>
     public T? GetForWrite<T>(string key) where T : RedisObject
     {
-        var o = Get<T>(key);
+        var o = Typed<T>(Lookup(key, updateStats: false));
         if (o != null) Touch(key);
         return o;
     }
@@ -95,7 +93,7 @@ public sealed class Database(RedisServer server, int index)
     /// <summary>Returns the existing value (type checked) or creates and stores a new one. Marks the key modified.</summary>
     public T GetOrCreate<T>(string key, Func<T> factory) where T : RedisObject
     {
-        var o = Get<T>(key);
+        var o = Typed<T>(Lookup(key, updateStats: false));
         if (o == null)
         {
             o = factory();
@@ -193,7 +191,7 @@ public sealed class Database(RedisServer server, int index)
         return null;
     }
 
-    /// <summary>Removes everything. Signals all keys.</summary>
+    /// <summary>Removes everything. Signals all existing keys (only WATCHes on existing keys become dirty, like Redis).</summary>
     public void Clear()
     {
         var keys = _dict.Keys.ToList();
@@ -202,7 +200,6 @@ public sealed class Database(RedisServer server, int index)
         _seq.Clear();
         foreach (var k in keys) Server.SignalKeyModified(this, k);
         Server.Dirty += keys.Count;
-        Server.InvalidateWatchersOfDb(this);
     }
 
     /// <summary>Loads a value without notifications (persistence loading, RESTORE internals).</summary>

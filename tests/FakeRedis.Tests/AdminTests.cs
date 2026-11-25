@@ -19,10 +19,10 @@ public class AdminTests : IDisposable
     public void CommandInfo()
     {
         Assert.Equal("[[get, :2, [+readonly, +fast], :1, :1, :1, [+@read, +@string, +@fast], [], " +
-                     "[[flags, [+RO, +ACCESS], begin_search, [type, index, spec, [index, :1]], find_keys, [type, range, spec, [lastkey, :0, keystep, :1, limit, :0]]]], []]]",
+                     "[[flags, [+RO, +access], begin_search, [type, index, spec, [index, :1]], find_keys, [type, range, spec, [lastkey, :0, keystep, :1, limit, :0]]]], []]]",
             _c.Call("COMMAND", "INFO", "get"));
         Assert.Equal("[(nil)]", _c.Call("COMMAND", "INFO", "nosuch"));
-        Assert.StartsWith("[[mset, :-3, [+write, +denyoom], :1, :-1, :2, [+@write, +@string, +@slow], [], [[flags, [+OW, +UPDATE], begin_search, [type, index, spec, [index, :1]], find_keys, [type, range, spec, [lastkey, :-1, keystep, :2, limit, :0]]]], []]]",
+        Assert.StartsWith("[[mset, :-3, [+write, +denyoom], :1, :-1, :2, [+@write, +@string, +@slow], [request_policy:multi_shard, response_policy:all_succeeded], [[flags, [+OW, +update], begin_search, [type, index, spec, [index, :1]], find_keys, [type, range, spec, [lastkey, :-1, keystep, :2, limit, :0]]]], []]]",
             _c.Call("COMMAND", "INFO", "MSET"));
         Assert.Equal("[[config|get, :-3, [+admin, +noscript, +loading, +stale], :0, :0, :0, [+@admin, +@slow, +@dangerous], [], [], []]]",
             _c.Call("COMMAND", "INFO", "config|get"));
@@ -31,7 +31,7 @@ public class AdminTests : IDisposable
         Assert.Contains("[+@keyspace, +@write, +@slow]", _c.Call("COMMAND", "INFO", "del"));
 
         _c.Call("HELLO", "3");
-        Assert.StartsWith("[[get, :2, ~[+readonly, +fast], :1, :1, :1, ~[+@read, +@string, +@fast], ~[], [{flags: ~[+RO, +ACCESS], begin_search: {type: index, spec: {index: :1}}",
+        Assert.StartsWith("[[get, :2, ~[+readonly, +fast], :1, :1, :1, ~[+@read, +@string, +@fast], ~[], ~[{flags: ~[+RO, +access], begin_search: {type: index, spec: {index: :1}}",
             _c.Call("COMMAND", "INFO", "get"));
         Assert.Equal("[(null)]", _c.Call("COMMAND", "INFO", "nosuch"));
     }
@@ -70,8 +70,8 @@ public class AdminTests : IDisposable
         Assert.Equal("-ERR The command has no key arguments", _c.Call("COMMAND", "GETKEYS", "PING"));
         Assert.Equal("-ERR Invalid number of arguments specified for command", _c.Call("COMMAND", "GETKEYS", "GET"));
         Assert.Equal("-ERR Invalid command specified", _c.Call("COMMAND", "GETKEYS", "NOSUCH", "x"));
-        Assert.Equal("[[a, [+OW, +UPDATE]]]", _c.Call("COMMAND", "GETKEYSANDFLAGS", "SET", "a", "b"));
-        Assert.Equal("[[a, [+RO, +ACCESS]], [b, [+RO, +ACCESS]]]", _c.Call("COMMAND", "GETKEYSANDFLAGS", "MGET", "a", "b"));
+        Assert.Equal("[[a, [+OW, +update]]]", _c.Call("COMMAND", "GETKEYSANDFLAGS", "SET", "a", "b"));
+        Assert.Equal("[[a, [+RO, +access]], [b, [+RO, +access]]]", _c.Call("COMMAND", "GETKEYSANDFLAGS", "MGET", "a", "b"));
     }
 
     // ---------------- MONITOR ----------------

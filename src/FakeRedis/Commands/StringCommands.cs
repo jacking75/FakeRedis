@@ -12,16 +12,17 @@ public static class StringCommands
     /// <summary>Reads a string value (WRONGTYPE for other types).</summary>
     public static string? GetString(CommandContext ctx, string key) => ctx.Db.Get<RString>(key)?.Value;
 
-    public static void SetString(CommandContext ctx, string key, string value, bool keepTtl = false)
+    public static void SetString(CommandContext ctx, string key, string value, bool keepTtl = false, bool raw = false)
     {
         var existing = ctx.Db.Peek(key);
         if (existing is RString rs)
         {
             rs.Value = value;
+            rs.Raw = raw;
             if (!keepTtl) ctx.Db.Persist(key);
             ctx.Db.Touch(key);
         }
-        else ctx.Db.Set(key, new RString(value), keepTtl);
+        else ctx.Db.Set(key, new RString(value) { Raw = raw }, keepTtl);
     }
 
     /// <summary>XXH3-64 digest as 16 lowercase hex chars (DIGEST / IFDEQ).</summary>
@@ -304,6 +305,7 @@ public static class StringCommands
         if (s.Value.Length + (long)ctx.Arg(2).Length > MaxStringLength)
             throw new RedisException("ERR string exceeds maximum allowed size (proto-max-bulk-len)");
         s.Value += ctx.Arg(2);
+        s.Raw = true;
         ctx.Notify(NotifyFlags.String, "append", key);
         return R.Int(s.Value.Length);
     }
@@ -321,7 +323,7 @@ public static class StringCommands
         try { nv = checked(v + delta); }
         catch (OverflowException) { throw new RedisException(Errors.Overflow); }
         SetString(ctx, key, nv.ToString(), keepTtl: true);
-        ctx.Notify(NotifyFlags.String, delta >= 0 && ctx.Command.Name is "incr" or "incrby" ? "incrby" : "decrby", key);
+        ctx.Notify(NotifyFlags.String, "incrby", key); // Redis uses "incrby" for INCR/DECR/INCRBY/DECRBY
         return R.Int(nv);
     }
 
@@ -346,13 +348,13 @@ public static class StringCommands
     public static Reply IncrByFloat(CommandContext ctx)
     {
         var key = ctx.Arg(1);
-        var incr = ctx.ArgDouble(2);
         var cur = GetString(ctx, key);
-        double v = 0;
-        if (cur != null && (!RStr.TryParseDouble(cur, out v) || cur.Contains(' '))) throw new RedisException(Errors.NotFloat);
+        LongDouble v = default;
+        if ((cur != null && !LongDouble.TryParse(cur, out v)) || !LongDouble.TryParse(ctx.Arg(2), out var incr))
+            throw new RedisException(Errors.NotFloat);
         var nv = v + incr;
-        if (double.IsNaN(nv) || double.IsInfinity(nv)) throw new RedisException("ERR increment would produce NaN or Infinity");
-        var s = RStr.FormatLongDouble(nv);
+        if (!nv.IsFinite) throw new RedisException("ERR increment would produce NaN or Infinity");
+        var s = nv.ToHumanString();
         SetString(ctx, key, s, keepTtl: true);
         ctx.Notify(NotifyFlags.String, "incrbyfloat", key);
         ctx.PropagateAs("SET", key, s, "KEEPTTL");
@@ -399,7 +401,7 @@ public static class StringCommands
         var chars = new char[Math.Max(cur.Length, offset + value.Length)];
         cur.CopyTo(0, chars, 0, cur.Length);
         value.CopyTo(0, chars, (int)offset, value.Length);
-        SetString(ctx, key, new string(chars), keepTtl: true);
+        SetString(ctx, key, new string(chars), keepTtl: true, raw: true);
         ctx.Notify(NotifyFlags.String, "setrange", key);
         return R.Int(chars.Length);
     }
@@ -407,8 +409,12 @@ public static class StringCommands
     [RedisCommand("lcs", -3, "readonly", 1, 2, 1, Group = "string", Summary = "Finds the longest common substring.", Since = "7.0.0", Complexity = "O(N*M)")]
     public static Reply Lcs(CommandContext ctx)
     {
-        var a = GetString(ctx, ctx.Arg(1)) ?? "";
-        var b = GetString(ctx, ctx.Arg(2)) ?? "";
+        var oa = ctx.Db.Lookup(ctx.Arg(1));
+        var ob = ctx.Db.Lookup(ctx.Arg(2));
+        if ((oa != null && oa is not RString) || (ob != null && ob is not RString))
+            throw new RedisException("ERR The specified keys must contain string values");
+        var a = (oa as RString)?.Value ?? "";
+        var b = (ob as RString)?.Value ?? "";
         bool getLen = false, getIdx = false, withMatchLen = false;
         long minMatchLen = 0;
         for (int i = 3; i < ctx.Argc; i++)

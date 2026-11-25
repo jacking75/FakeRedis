@@ -877,15 +877,8 @@ public static class LuaNumbers
         return CFormat(d.ToString("G14", CultureInfo.InvariantCulture));
     }
 
-    /// <summary>Number argument of redis.call (Redis 7.2+: shortest round-trip representation).</summary>
-    public static string FormatArg(double d)
-    {
-        if (double.IsNaN(d)) return "nan";
-        if (double.IsPositiveInfinity(d)) return "inf";
-        if (double.IsNegativeInfinity(d)) return "-inf";
-        if (d == Math.Floor(d) && Math.Abs(d) < 1e17) return ((long)d).ToString(CultureInfo.InvariantCulture);
-        return CFormat(d.ToString("R", CultureInfo.InvariantCulture));
-    }
+    /// <summary>Number argument of redis.call: double2ll / fpconv_dtoa like d2string, except -0 is "0" (double2ll path).</summary>
+    public static string FormatArg(double d) => d == 0 ? "0" : RStr.FormatDouble(d);
 
     /// <summary>.NET exponent notation "1E+20" -> C "1e+20".</summary>
     private static string CFormat(string s)

@@ -77,6 +77,8 @@ public static class ScriptingCommands
 
     private static Reply EvalGeneric(CommandContext ctx, bool evalsha, bool ro)
     {
+        // evalShaCommand: a SHA that is not 40 chars long can't match, checked before numkeys
+        if (evalsha && ctx.Arg(1).Length != 40) return R.Err("NOSCRIPT No matching script. Please use EVAL.");
         var (keys, argv) = SplitKeys(ctx, Errors.NotInteger);
         var state = ScriptingState.Get(ctx.Server);
         CachedScript script;
@@ -98,19 +100,19 @@ public static class ScriptingCommands
         return engine.ExecuteForReply(run, script.Function, []);
     }
 
-    [RedisCommand("eval", -3, "noscript stale may_replicate no_mandatory_keys", Group = "scripting", Since = "2.6.0", KeysMethod = nameof(NumKeysAt2),
+    [RedisCommand("eval", -3, "noscript skip_monitor stale may_replicate no_mandatory_keys", Group = "scripting", Since = "2.6.0", KeysMethod = nameof(NumKeysAt2),
         Complexity = "Depends on the script that is executed.", Summary = "Executes a server-side Lua script.")]
     public static Reply Eval(CommandContext ctx) => EvalGeneric(ctx, evalsha: false, ro: false);
 
-    [RedisCommand("evalsha", -3, "noscript stale may_replicate no_mandatory_keys", Group = "scripting", Since = "2.6.0", KeysMethod = nameof(NumKeysAt2),
+    [RedisCommand("evalsha", -3, "noscript skip_monitor stale may_replicate no_mandatory_keys", Group = "scripting", Since = "2.6.0", KeysMethod = nameof(NumKeysAt2),
         Complexity = "Depends on the script that is executed.", Summary = "Executes a server-side Lua script by SHA1 digest.")]
     public static Reply EvalSha(CommandContext ctx) => EvalGeneric(ctx, evalsha: true, ro: false);
 
-    [RedisCommand("eval_ro", -3, "readonly noscript stale no_mandatory_keys", Group = "scripting", Since = "7.0.0", KeysMethod = nameof(NumKeysAt2),
+    [RedisCommand("eval_ro", -3, "readonly noscript skip_monitor stale no_mandatory_keys", Group = "scripting", Since = "7.0.0", KeysMethod = nameof(NumKeysAt2),
         Complexity = "Depends on the script that is executed.", Summary = "Executes a read-only server-side Lua script.")]
     public static Reply EvalRo(CommandContext ctx) => EvalGeneric(ctx, evalsha: false, ro: true);
 
-    [RedisCommand("evalsha_ro", -3, "readonly noscript stale no_mandatory_keys", Group = "scripting", Since = "7.0.0", KeysMethod = nameof(NumKeysAt2),
+    [RedisCommand("evalsha_ro", -3, "readonly noscript skip_monitor stale no_mandatory_keys", Group = "scripting", Since = "7.0.0", KeysMethod = nameof(NumKeysAt2),
         Complexity = "Depends on the script that is executed.", Summary = "Executes a read-only server-side Lua script by SHA1 digest.")]
     public static Reply EvalShaRo(CommandContext ctx) => EvalGeneric(ctx, evalsha: true, ro: true);
 
@@ -182,11 +184,11 @@ public static class ScriptingCommands
         return engine.ExecuteForReply(run, fn.Callback, [engine.StringTable(keys), engine.StringTable(argv)]);
     }
 
-    [RedisCommand("fcall", -3, "noscript stale may_replicate no_mandatory_keys", Group = "scripting", Since = "7.0.0", KeysMethod = nameof(NumKeysAt2),
+    [RedisCommand("fcall", -3, "noscript skip_monitor stale may_replicate no_mandatory_keys", Group = "scripting", Since = "7.0.0", KeysMethod = nameof(NumKeysAt2),
         Complexity = "Depends on the function that is executed.", Summary = "Invokes a function.")]
     public static Reply Fcall(CommandContext ctx) => FcallGeneric(ctx, ro: false);
 
-    [RedisCommand("fcall_ro", -3, "readonly noscript stale no_mandatory_keys", Group = "scripting", Since = "7.0.0", KeysMethod = nameof(NumKeysAt2),
+    [RedisCommand("fcall_ro", -3, "readonly noscript skip_monitor stale no_mandatory_keys", Group = "scripting", Since = "7.0.0", KeysMethod = nameof(NumKeysAt2),
         Complexity = "Depends on the function that is executed.", Summary = "Invokes a read-only function.")]
     public static Reply FcallRo(CommandContext ctx) => FcallGeneric(ctx, ro: true);
 
@@ -221,7 +223,8 @@ public static class ScriptingCommands
         Summary = "Deletes all libraries and functions.")]
     public static Reply FunctionFlush(CommandContext ctx)
     {
-        if (ctx.Argc > 3 || (ctx.Argc == 3 && !ctx.ArgIs(2, "ASYNC") && !ctx.ArgIs(2, "SYNC")))
+        if (ctx.Argc > 3) throw new RedisException($"ERR unknown subcommand or wrong number of arguments for '{ctx.Arg(1)}'. Try FUNCTION HELP.");
+        if (ctx.Argc == 3 && !ctx.ArgIs(2, "ASYNC") && !ctx.ArgIs(2, "SYNC"))
             throw new RedisException("ERR FUNCTION FLUSH only supports SYNC|ASYNC option");
         FunctionRegistry.Flush(ctx.Server);
         ctx.Server.Dirty++;

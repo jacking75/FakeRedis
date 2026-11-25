@@ -119,7 +119,7 @@ public static class KeyCommands
         return nx ? R.One : R.Ok;
     }
 
-    [RedisCommand("copy", -3, "write", 1, 2, 1, Group = "generic", Summary = "Copies the value of a key to a new key.", Since = "6.2.0", Complexity = "O(N) worst case for collections")]
+    [RedisCommand("copy", -3, "write denyoom", 1, 2, 1, Group = "generic", Summary = "Copies the value of a key to a new key.", Since = "6.2.0", Complexity = "O(N) worst case for collections")]
     public static Reply Copy(CommandContext ctx)
     {
         string src = ctx.Arg(1), dst = ctx.Arg(2);
@@ -130,8 +130,8 @@ public static class KeyCommands
             if (ctx.ArgIs(i, "REPLACE")) replace = true;
             else if (ctx.ArgIs(i, "DB") && i + 1 < ctx.Argc)
             {
-                if (!RStr.TryParseLong(ctx.Arg(++i), out var dbi) || dbi < 0 || dbi >= ctx.Server.Databases.Length)
-                    throw new RedisException("ERR DB index is out of range");
+                if (!RStr.TryParseLong(ctx.Arg(++i), out var dbi) || dbi is < int.MinValue or > int.MaxValue) throw new RedisException(Errors.NotInteger);
+                if (dbi < 0 || dbi >= ctx.Server.Databases.Length) throw new RedisException("ERR DB index is out of range");
                 dstDb = ctx.Server.Databases[dbi];
             }
             else throw new RedisException(Errors.Syntax);
@@ -154,8 +154,8 @@ public static class KeyCommands
     [RedisCommand("move", 3, "write fast", 1, 1, 1, Group = "generic", Summary = "Moves a key to another database.")]
     public static Reply Move(CommandContext ctx)
     {
-        if (!RStr.TryParseLong(ctx.Arg(2), out var dbi) || dbi < 0 || dbi >= ctx.Server.Databases.Length)
-            throw new RedisException("ERR DB index is out of range");
+        if (!RStr.TryParseLong(ctx.Arg(2), out var dbi) || dbi is < int.MinValue or > int.MaxValue) throw new RedisException(Errors.NotInteger);
+        if (dbi < 0 || dbi >= ctx.Server.Databases.Length) throw new RedisException("ERR DB index is out of range");
         var target = ctx.Server.Databases[dbi];
         if (target == ctx.Db) throw new RedisException("ERR source and destination objects are the same");
         var key = ctx.Arg(1);
@@ -241,7 +241,7 @@ public static class KeyCommands
         if (ctx.Db.Lookup(key, updateStats: false) == null) return R.MinusTwo;
         long exp = ctx.Db.GetExpire(key);
         if (exp == -1) return R.MinusOne;
-        if (absolute) return R.Int(ms ? exp : exp / 1000);
+        if (absolute) return R.Int(ms ? exp : (exp + 500) / 1000); // ttlGenericCommand rounds
         long ttl = Math.Max(0, exp - ctx.NowMs);
         return R.Int(ms ? ttl : (ttl + 500) / 1000);
     }
@@ -306,7 +306,7 @@ public static class KeyCommands
         return R.Int(o.Frequency);
     }
 
-    [RedisCommand("object|help", 2, "loading stale", Group = "generic", Summary = "Returns helpful text about the different subcommands.", Since = "6.2.0")]
+    [RedisCommand("object|help", 2, "loading stale", Group = "generic", AclCategories = "keyspace", Summary = "Returns helpful text about the different subcommands.", Since = "6.2.0")]
     public static Reply ObjectHelp(CommandContext ctx) => ConnectionCommands.Help("OBJECT",
         "ENCODING <key>", "    Return the kind of internal representation used in order to store the value",
         "    associated with a <key>.",
@@ -357,7 +357,7 @@ public static class KeyCommands
         return R.Ok;
     }
 
-    [RedisCommand("wait", 3, "", Group = "generic", Summary = "Blocks until the asynchronous replication of all preceding write commands sent by the connection is completed.", Since = "3.0.0", AclCategories = "connection")]
+    [RedisCommand("wait", 3, "blocking", Group = "generic", Summary = "Blocks until the asynchronous replication of all preceding write commands sent by the connection is completed.", Since = "3.0.0", AclCategories = "connection")]
     public static Reply Wait(CommandContext ctx)
     {
         ctx.ArgLong(1);
@@ -366,7 +366,7 @@ public static class KeyCommands
         return R.Zero;
     }
 
-    [RedisCommand("waitaof", 4, "", Group = "generic", Summary = "Blocks until all of the preceding write commands sent by the connection are written to the append-only file of the master and/or replicas.", Since = "7.2.0", AclCategories = "connection")]
+    [RedisCommand("waitaof", 4, "blocking", Group = "generic", Summary = "Blocks until all of the preceding write commands sent by the connection are written to the append-only file of the master and/or replicas.", Since = "7.2.0", AclCategories = "connection")]
     public static Reply WaitAof(CommandContext ctx)
     {
         var numLocal = ctx.ArgLong(1);

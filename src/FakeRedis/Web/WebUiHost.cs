@@ -568,6 +568,7 @@ public static class WebUiHost
             case ArrayReply a: RenderList(sb, a.Items!, indent); break;
             case SetReply st: RenderList(sb, st.Items, indent); break;
             case PushReply p: RenderList(sb, p.Items, indent); break;
+            case SequenceReply sq: foreach (var item in sq.Items) RenderCli(sb, item, indent); break;
             case MapReply m:
                 if (m.Items.Count == 0) { sb.Append("(empty hash)\n"); break; }
                 for (int i = 0; i < m.Items.Count; i++)

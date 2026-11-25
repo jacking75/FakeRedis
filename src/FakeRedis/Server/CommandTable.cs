@@ -172,15 +172,27 @@ public sealed class CommandTable
         foreach (var c in AllIncludingSubcommands()) FillAclCategories(c);
     }
 
+    private static readonly (string Prefix, string Category)[] ModuleCategories =
+    [
+        ("ft.", "search"), ("json.", "json"), ("ts.", "timeseries"), ("bf.", "bloom"), ("cf.", "cuckoo"),
+        ("topk.", "topk"), ("cms.", "cms"), ("tdigest.", "tdigest"),
+    ];
+
     private static void FillAclCategories(CommandInfo c)
     {
         var cats = c.AclCategories;
         if (c.HasFlag("write")) cats.Add("write");
-        if (c.HasFlag("readonly") && !c.HasFlag("write")) cats.Add("read");
+        // setImplicitACLCategories: scripting commands are excluded from @read
+        if (c.HasFlag("readonly") && !c.HasFlag("write") && c.Group != "scripting") cats.Add("read");
         if (c.HasFlag("admin")) { cats.Add("admin"); cats.Add("dangerous"); }
         if (c.HasFlag("pubsub")) cats.Add("pubsub");
         if (c.HasFlag("fast")) cats.Add("fast"); else cats.Add("slow");
         if (c.HasFlag("blocking")) cats.Add("blocking");
+        // Redis 8 module categories, by command prefix
+        var root = c.Parent?.Name ?? c.Name;
+        foreach (var (prefix, cat) in ModuleCategories)
+            if (root.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) cats.Add(cat);
+        if (c.Handler == null) return; // subcommand containers (CLIENT, XINFO...) are only @slow in Redis
         switch (c.Group)
         {
             case "string": cats.Add("string"); break;
@@ -196,6 +208,6 @@ public sealed class CommandTable
             case "connection": cats.Add("connection"); break;
             case "transactions": cats.Add("transaction"); break;
         }
-        if (c.Group is "generic" && (c.FirstKey > 0 || c.KeyExtractor != null)) cats.Add("keyspace");
+        if (c.Group is "generic" && (c.FirstKey > 0 || c.KeyExtractor != null) && c.Name is not ("sort" or "sort_ro")) cats.Add("keyspace");
     }
 }

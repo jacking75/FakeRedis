@@ -14,26 +14,26 @@ public static class ConnectionCommands
         return ctx.Argc == 2 ? R.Bulk(ctx.Arg(1)) : R.Pong;
     }
 
-    [RedisCommand("echo", 2, "fast", Group = "connection", Summary = "Returns the given string.")]
+    [RedisCommand("echo", 2, "fast loading stale", Group = "connection", Summary = "Returns the given string.")]
     public static Reply Echo(CommandContext ctx) => R.Bulk(ctx.Arg(1));
 
     [RedisCommand("select", 2, "loading stale fast", Group = "connection", Summary = "Changes the selected database.")]
     public static Reply Select(CommandContext ctx)
     {
-        if (!RStr.TryParseLong(ctx.Arg(1), out var db)) throw new RedisException("ERR invalid DB index");
+        if (!RStr.TryParseLong(ctx.Arg(1), out var db) || db is < int.MinValue or > int.MaxValue) throw new RedisException(Errors.NotInteger);
         if (db < 0 || db >= ctx.Server.Databases.Length) throw new RedisException("ERR DB index is out of range");
         ctx.Client.DbIndex = (int)db;
         return R.Ok;
     }
 
-    [RedisCommand("quit", -1, "no_auth allow_busy fast", Group = "connection", Summary = "Closes the connection.", Since = "1.0.0")]
+    [RedisCommand("quit", -1, "noscript loading stale no_auth allow_busy fast", Group = "connection", Summary = "Closes the connection.", Since = "1.0.0")]
     public static Reply Quit(CommandContext ctx)
     {
         ctx.Client.CloseAfterReply = true;
         return R.Ok;
     }
 
-    [RedisCommand("reset", 1, "no_auth fast", Group = "connection", Summary = "Resets the connection.", Since = "6.2.0")]
+    [RedisCommand("reset", 1, "noscript loading stale no_auth allow_busy fast", Group = "connection", Summary = "Resets the connection.", Since = "6.2.0")]
     public static Reply Reset(CommandContext ctx)
     {
         var c = ctx.Client;
@@ -59,7 +59,7 @@ public static class ConnectionCommands
         return user == "default" && (rp.Length == 0 || rp == pass);
     }
 
-    [RedisCommand("auth", -2, "no_auth stale loading fast no_script", Group = "connection", Summary = "Authenticates the connection.")]
+    [RedisCommand("auth", -2, "noscript loading stale fast no_auth allow_busy", Group = "connection", Summary = "Authenticates the connection.")]
     public static Reply Auth(CommandContext ctx)
     {
         if (ctx.Argc > 3) throw new RedisException(Errors.Syntax);
@@ -80,7 +80,7 @@ public static class ConnectionCommands
         return R.Ok;
     }
 
-    [RedisCommand("hello", -1, "no_auth noscript loading stale fast", Group = "connection", Summary = "Handshakes with the Redis server.", Since = "6.0.0")]
+    [RedisCommand("hello", -1, "no_auth noscript loading stale fast allow_busy", Group = "connection", Summary = "Handshakes with the Redis server.", Since = "6.0.0")]
     public static Reply Hello(CommandContext ctx)
     {
         int proto = ctx.Client.Protocol;
@@ -132,16 +132,22 @@ public static class ConnectionCommands
     }
 
     /// <summary>The modules Redis 8 reports as loaded (they are built into FakeRedis).</summary>
+    public static readonly (string Name, int Ver, string Path)[] Modules =
+    [
+        ("vectorset", 1, ""), ("search", 80400, "/usr/local/lib/redis/modules//redisearch.so"),
+        ("timeseries", 80400, "/usr/local/lib/redis/modules//redistimeseries.so"),
+        ("ReJSON", 80400, "/usr/local/lib/redis/modules//rejson.so"), ("bf", 80400, "/usr/local/lib/redis/modules//redisbloom.so"),
+    ];
+
     public static Reply ModuleList()
-    {
-        (string name, int ver, string path)[] mods =
-        [
-            ("vectorset", 1, ""), ("search", 80400, "/usr/local/lib/redis/modules//redisearch.so"),
-            ("timeseries", 80400, "/usr/local/lib/redis/modules//redistimeseries.so"),
-            ("ReJSON", 80400, "/usr/local/lib/redis/modules//rejson.so"), ("bf", 80400, "/usr/local/lib/redis/modules//redisbloom.so"),
-        ];
-        return R.Arr(mods.Select(m => R.Map(("name", R.Bulk(m.name)), ("ver", R.Int(m.ver)), ("path", R.Bulk(m.path)), ("args", R.EmptyArray))));
-    }
+        => R.Arr(Modules.Select(m => R.Map(("name", R.Bulk(m.Name)), ("ver", R.Int(m.Ver)), ("path", R.Bulk(m.Path)), ("args", R.EmptyArray))));
+
+    /// <summary>
+    /// INFO modules lines in genModulesInfoString format. usedby/using (search uses ReJSON) and options are
+    /// assumptions: the docs do not show them.
+    /// </summary>
+    public static IEnumerable<(string, string)> ModulesInfo(RedisServer _) => Modules.Select(m => ("module",
+        $"name={m.Name},ver={m.Ver},api=1,filters=0,usedby=[{(m.Name == "ReJSON" ? "search" : "")}],using=[{(m.Name == "search" ? "ReJSON" : "")}],options=[handle-io-errors]"));
 
     public static void ValidateClientName(string name)
     {

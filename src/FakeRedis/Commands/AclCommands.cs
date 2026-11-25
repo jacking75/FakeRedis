@@ -225,7 +225,8 @@ public static class AclCommands
         if (ctx.Argc == 3)
         {
             if (ctx.ArgIs(2, "RESET")) { store.Log.Clear(); return R.Ok; }
-            if (!RStr.TryParseLong(ctx.Arg(2), out count) || count <= 0) throw new RedisException("ERR value is out of range, must be positive");
+            if (!RStr.TryParseLong(ctx.Arg(2), out count)) throw new RedisException(Errors.NotInteger);
+            if (count < 0) throw new RedisException("ERR value is out of range, must be positive");
         }
         long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         return R.Arr(store.Log.Take((int)Math.Min(count, int.MaxValue)).Select(e => R.Map(

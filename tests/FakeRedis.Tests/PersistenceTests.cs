@@ -838,6 +838,7 @@ public sealed class PersistenceTests : IDisposable
         c.Call("SET", "t", "2", "PX", "100000000");
         c.Call("SELECT", "1");
         c.Call("SET", "d1", "x");
+        c.Call("XGROUP", "CREATE", "es", "g", "$", "MKSTREAM"); // empty stream with last id 0-0
         c.Call("BGREWRITEAOF");
         var manifest = ReadManifest();
         Assert.Contains("appendonly.aof.2.base.aof seq 2 type b", manifest);
@@ -852,6 +853,8 @@ public sealed class PersistenceTests : IDisposable
         Assert.True(long.Parse(b.Call("PTTL", "t")[1..]) > 90000000);
         b.Call("SELECT", "1");
         Assert.Equal("x", b.Call("GET", "d1"));
+        Assert.Equal(":0", b.Call("XLEN", "es"));
+        Assert.Equal(":1", b.Call("XGROUP", "CREATECONSUMER", "es", "g", "c1")); // group survived
     }
 
     [Fact]
@@ -870,7 +873,7 @@ public sealed class PersistenceTests : IDisposable
         Assert.Contains(cmds, c => c.StartsWith("XGROUP CREATE stream grp "));
         Assert.Contains(cmds, c => c.StartsWith("XCLAIM stream grp alice 0 ") && c.EndsWith("JUSTID FORCE"));
         Assert.Contains("XGROUP CREATECONSUMER stream grp carol", cmds);
-        Assert.Contains("XADD emptystream MAXLEN 0 10-2 x y", cmds);
+        Assert.Contains("XADD emptystream MAXLEN 0 0-1 x y", cmds);
         Assert.Equal(16, cmds.Count(c => c.StartsWith("RPUSH biglist "))); // 1000 items / 64 per command
         Assert.Contains("SELECT 3", cmds);
     }

@@ -16,41 +16,35 @@ public static class CommandCommands
     [
         "keyspace", "read", "write", "set", "sortedset", "list", "hash", "string", "bitmap", "hyperloglog", "geo", "stream",
         "pubsub", "admin", "fast", "slow", "blocking", "dangerous", "connection", "transaction", "scripting",
+        "search", "json", "timeseries", "bloom", "cuckoo", "topk", "cms", "tdigest",
     ];
 
     public static IEnumerable<string> FlagNames(CommandInfo c)
     {
-        var flags = c.Flags.Select(f => f == "no_script" ? "noscript" : f).ToHashSet();
-        if (c.KeyExtractor != null) flags.Add("movablekeys");
+        var flags = c.Flags.ToHashSet();
+        if (c.KeyExtractor != null || KeySpec.For(c)?.Any(s => s.BeginType != "index" || s.FindType != "range") == true) flags.Add("movablekeys");
         return FlagOrder.Where(flags.Contains);
     }
 
     public static IEnumerable<string> CategoryNames(CommandInfo c)
         => CategoryOrder.Where(c.AclCategories.Contains).Concat(c.AclCategories.Where(x => !CategoryOrder.Contains(x)).Order(StringComparer.Ordinal));
 
-    /// <summary>Key spec flags approximated from the command flags (Redis key specs are not modelled).</summary>
-    private static string[] KeySpecFlags(CommandInfo c)
-    {
-        if (c.Name is "del" or "unlink" or "getdel" or "lpop" or "rpop" or "spop" or "zpopmin" or "zpopmax") return ["RW", "ACCESS", "DELETE"];
-        if (c.IsWrite) return c.Name is "set" or "mset" or "setex" or "psetex" or "restore" ? ["OW", "UPDATE"] : ["RW", "UPDATE"];
-        return ["RO", "ACCESS"];
-    }
-
     private static Reply KeySpecs(CommandInfo c)
     {
+        if (KeySpec.For(c) is { } specs) return R.Set(specs.Select(s => s.ToReply()));
         if (c.KeyExtractor != null)
         {
-            return R.Arr(R.Map(
-                ("flags", R.Set(KeySpecFlags(c).Select(R.Simple))),
+            return R.Set([R.Map(
+                ("flags", R.Set(KeySpec.ApproxFlags(c).Select(R.Simple))),
                 ("begin_search", R.Map(("type", R.Bulk("unknown")), ("spec", R.Map(Array.Empty<KeyValuePair<Reply, Reply>>())))),
-                ("find_keys", R.Map(("type", R.Bulk("unknown")), ("spec", R.Map(Array.Empty<KeyValuePair<Reply, Reply>>()))))));
+                ("find_keys", R.Map(("type", R.Bulk("unknown")), ("spec", R.Map(Array.Empty<KeyValuePair<Reply, Reply>>())))))]);
         }
-        if (c.FirstKey <= 0) return R.EmptyArray;
+        if (c.FirstKey <= 0) return R.Set([]);
         long last = c.LastKey < 0 ? c.LastKey : c.LastKey - c.FirstKey;
-        return R.Arr(R.Map(
-            ("flags", R.Set(KeySpecFlags(c).Select(R.Simple))),
+        return R.Set([R.Map(
+            ("flags", R.Set(KeySpec.ApproxFlags(c).Select(R.Simple))),
             ("begin_search", R.Map(("type", R.Bulk("index")), ("spec", R.Map(("index", R.Int(c.FirstKey)))))),
-            ("find_keys", R.Map(("type", R.Bulk("range")), ("spec", R.Map(("lastkey", R.Int(last)), ("keystep", R.Int(Math.Max(1, c.Step))), ("limit", R.Int(0))))))));
+            ("find_keys", R.Map(("type", R.Bulk("range")), ("spec", R.Map(("lastkey", R.Int(last)), ("keystep", R.Int(Math.Max(1, c.Step))), ("limit", R.Int(0)))))))]);
     }
 
     public static Reply Info(CommandInfo? c)
@@ -60,13 +54,14 @@ public static class CommandCommands
             R.Bulk(c.Name),
             R.Int(c.Arity),
             R.Set(FlagNames(c).Select(R.Simple)),
-            R.Int(c.KeyExtractor != null ? 0 : c.FirstKey),
-            R.Int(c.KeyExtractor != null ? 0 : c.LastKey),
-            R.Int(c.KeyExtractor != null || c.FirstKey == 0 ? 0 : Math.Max(1, c.Step)),
+            R.Int(c.FirstKey),
+            R.Int(c.LastKey),
+            R.Int(c.FirstKey == 0 ? 0 : Math.Max(1, c.Step)),
             R.Set(CategoryNames(c).Select(x => R.Simple("@" + x))),
-            R.Set(Array.Empty<Reply>()),
+            R.Set(KeySpec.TipsFor(c).Select(R.Bulk)),
             KeySpecs(c),
-            R.Arr(c.Subcommands.Values.OrderBy(s => s.Name, StringComparer.Ordinal).Select(Info)));
+            // Redis: empty subcommand list is a set, a non-empty one an array
+            c.Subcommands.Count == 0 ? R.Set([]) : R.Arr(c.Subcommands.Values.OrderBy(s => s.Name, StringComparer.Ordinal).Select(Info)));
     }
 
     public static Reply Docs(CommandInfo c)
@@ -178,8 +173,7 @@ public static class CommandCommands
     public static Reply GetKeysAndFlags(CommandContext ctx)
     {
         var (cmd, args, keys) = GetKeysCommon(ctx);
-        var flags = KeySpecFlags(cmd);
-        return R.Arr(keys.Select(i => R.Arr(R.Bulk(args[i]), R.Set(flags.Select(R.Simple)))));
+        return R.Arr(keys.Select(i => R.Arr(R.Bulk(args[i]), R.Set(KeySpec.FlagsAt(cmd, args, i).Select(R.Simple)))));
     }
 
     [RedisCommand("command|help", 2, "loading stale", Group = "server", Since = "5.0.0", Summary = "Returns helpful text about the different subcommands.", AclCategories = "connection")]

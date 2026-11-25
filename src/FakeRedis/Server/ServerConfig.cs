@@ -12,6 +12,8 @@ public sealed class ConfigParam
     public string[] Aliases { get; init; } = [];
     /// <summary>Can be changed with CONFIG SET.</summary>
     public bool Mutable { get; init; } = true;
+    /// <summary>Redis PROTECTED_CONFIG: CONFIG SET only with enable-protected-configs yes/local.</summary>
+    public bool Protected { get; init; }
     /// <summary>Returns an error message or null. Receives the new value.</summary>
     public Func<string, string?>? Validate { get; init; }
     /// <summary>Normalizes the value (e.g. "1gb" -> bytes, "YES" -> "yes").</summary>
@@ -39,36 +41,36 @@ public sealed class ServerConfig
         // networking
         Add("port", "6379", mutable: false, validate: ValidInt(0, 65535));
         Add("bind", "* -::*", mutable: false);
-        Add("protected-mode", "no", validate: ValidBool, normalize: NormBool);
-        Add("tcp-backlog", "511", mutable: false);
-        Add("timeout", "0", validate: ValidInt(0, int.MaxValue));
-        Add("tcp-keepalive", "300", validate: ValidInt(0, int.MaxValue));
+        Add("protected-mode", "no");
+        Add("tcp-backlog", "511");
+        Add("timeout", "0");
+        Add("tcp-keepalive", "300");
         Add("unixsocket", "", mutable: false);
-        Add("unixsocketperm", "0", mutable: false);
+        Add("unixsocketperm", "0");
         // general
         Add("daemonize", "no", mutable: false, validate: ValidBool, normalize: NormBool);
-        Add("supervised", "no", mutable: false);
+        Add("supervised", "no");
         Add("pidfile", "", mutable: false);
-        Add("loglevel", "notice", validate: v => v is "debug" or "verbose" or "notice" or "warning" or "nothing" ? null : "argument(s) must be one of the following: debug, verbose, notice, warning, nothing");
+        Add("loglevel", "notice");
         Add("logfile", "", mutable: false);
-        Add("syslog-enabled", "no", mutable: false);
-        Add("databases", "16", mutable: false, validate: ValidInt(1, int.MaxValue));
-        Add("always-show-logo", "no", mutable: false);
-        Add("set-proc-title", "yes", mutable: false);
+        Add("syslog-enabled", "no");
+        Add("databases", "16", validate: ValidInt(1, int.MaxValue));
+        Add("always-show-logo", "no");
+        Add("set-proc-title", "yes");
         Add("proc-title-template", "{title} {listen-addr} {server-mode}");
-        Add("locale-collate", "");
-        Add("enable-debug-command", "yes", mutable: false);
-        Add("enable-module-command", "no", mutable: false);
-        Add("enable-protected-configs", "no", mutable: false);
+        Add("locale-collate", "", validate: ValidLocale);
+        Add("enable-debug-command", "yes");
+        Add("enable-module-command", "no");
+        Add("enable-protected-configs", "no");
         // snapshotting
         Add("save", "", normalize: NormSave, validate: ValidSave);
-        Add("stop-writes-on-bgsave-error", "yes", validate: ValidBool, normalize: NormBool);
-        Add("rdbcompression", "yes", validate: ValidBool, normalize: NormBool);
-        Add("rdbchecksum", "yes", validate: ValidBool, normalize: NormBool);
+        Add("stop-writes-on-bgsave-error", "yes");
+        Add("rdbcompression", "yes");
+        Add("rdbchecksum", "yes");
         Add("sanitize-dump-payload", "no");
-        Add("dbfilename", "dump.rdb", validate: v => v.Contains('/') || v.Contains('\\') ? "dbfilename can't be a path, just a filename" : null);
+        Add("dbfilename", "dump.rdb", protectedConfig: true, validate: v => v.Contains('/') || v.Contains('\\') ? "dbfilename can't be a path, just a filename" : null);
         Add("rdb-del-sync-files", "no");
-        Add("dir", Directory.GetCurrentDirectory(), validate: v => Directory.Exists(v) ? null : $"No such file or directory");
+        Add("dir", Directory.GetCurrentDirectory(), protectedConfig: true, validate: v => Directory.Exists(v) ? null : $"No such file or directory");
         Add("rdb-key-save-delay", "0");
         Add("key-load-delay", "0");
         // replication (accepted, not functional)
@@ -84,7 +86,7 @@ public sealed class ServerConfig
         Add("repl-ping-replica-period", "10", aliases: ["repl-ping-slave-period"]);
         Add("repl-timeout", "60");
         Add("repl-disable-tcp-nodelay", "no");
-        Add("repl-backlog-size", "1048576", normalize: NormMemory);
+        Add("repl-backlog-size", "1048576", normalize: v => MemToUll(v, out var n) ? Math.Max(n, 16384UL).ToString(CultureInfo.InvariantCulture) : v); // min backlog 16k
         Add("repl-backlog-ttl", "3600");
         Add("replica-priority", "100", aliases: ["slave-priority"]);
         Add("replica-announced", "yes");
@@ -98,12 +100,12 @@ public sealed class ServerConfig
         Add("requirepass", "");
         Add("acllog-max-len", "128");
         Add("aclfile", "", mutable: false);
-        Add("acl-pubsub-default", "resetchannels", validate: v => v is "allchannels" or "resetchannels" ? null : "argument(s) must be one of the following: allchannels, resetchannels");
+        Add("acl-pubsub-default", "resetchannels");
         Add("rename-command", "", mutable: false);
         // clients / memory
-        Add("maxclients", "10000", validate: ValidInt(1, int.MaxValue));
-        Add("maxmemory", "0", normalize: NormMemory);
-        Add("maxmemory-policy", "noeviction", validate: v => v is "volatile-lru" or "allkeys-lru" or "volatile-lfu" or "allkeys-lfu" or "volatile-random" or "allkeys-random" or "volatile-ttl" or "noeviction" ? null : "argument(s) must be one of the following: volatile-lru, volatile-lfu, volatile-random, volatile-ttl, allkeys-lru, allkeys-lfu, allkeys-random, noeviction");
+        Add("maxclients", "10000");
+        Add("maxmemory", "0");
+        Add("maxmemory-policy", "noeviction");
         Add("maxmemory-samples", "5");
         Add("maxmemory-eviction-tenacity", "10");
         Add("maxmemory-clients", "0");
@@ -112,21 +114,21 @@ public sealed class ServerConfig
         Add("lazyfree-lazy-server-del", "yes");
         Add("lazyfree-lazy-user-del", "yes");
         Add("lazyfree-lazy-user-flush", "yes");
-        Add("io-threads", "1", mutable: false);
-        Add("io-threads-do-reads", "no", mutable: false);
+        Add("io-threads", "1");
+        Add("io-threads-do-reads", "no");
         Add("oom-score-adj", "no");
-        Add("oom-score-adj-values", "0 200 800");
+        Add("oom-score-adj-values", "0 200 800", validate: ValidOomScoreAdjValues, normalize: v => ValidOomScoreAdjValues(v) == null ? string.Join(" ", SplitArgs(v).Select(long.Parse)) : v);
         Add("disable-thp", "yes");
         // append only
         Add("appendonly", "no", validate: ValidBool, normalize: NormBool);
-        Add("appendfilename", "appendonly.aof", mutable: false);
-        Add("appenddirname", "appendonlydir", mutable: false);
-        Add("appendfsync", "everysec", validate: v => v is "always" or "everysec" or "no" ? null : "argument(s) must be one of the following: always, everysec, no");
+        Add("appendfilename", "appendonly.aof");
+        Add("appenddirname", "appendonlydir");
+        Add("appendfsync", "everysec");
         Add("no-appendfsync-on-rewrite", "no");
         Add("auto-aof-rewrite-percentage", "100");
-        Add("auto-aof-rewrite-min-size", "67108864", normalize: NormMemory);
+        Add("auto-aof-rewrite-min-size", "67108864");
         Add("aof-load-truncated", "yes");
-        Add("aof-use-rdb-preamble", "yes", validate: ValidBool, normalize: NormBool);
+        Add("aof-use-rdb-preamble", "yes");
         Add("aof-timestamp-enabled", "no");
         Add("aof-rewrite-incremental-fsync", "yes");
         Add("rdb-save-incremental-fsync", "yes");
@@ -138,15 +140,15 @@ public sealed class ServerConfig
         Add("lua-time-limit", "5000", aliases: ["busy-reply-threshold"]);
         Add("busy-reply-threshold", "5000");
         // cluster (not supported, accepted)
-        Add("cluster-enabled", "no", mutable: false);
-        Add("cluster-config-file", "nodes.conf", mutable: false);
+        Add("cluster-enabled", "no");
+        Add("cluster-config-file", "nodes.conf");
         Add("cluster-node-timeout", "15000");
         // slow log / latency
         Add("slowlog-log-slower-than", "10000");
         Add("slowlog-max-len", "128");
         Add("latency-monitor-threshold", "0");
         Add("latency-tracking", "yes");
-        Add("latency-tracking-info-percentiles", "50 99 99.9");
+        Add("latency-tracking-info-percentiles", "50 99 99.9", validate: ValidPercentiles, normalize: NormPercentiles);
         // notifications
         Add("notify-keyspace-events", "", validate: v => NotifyFlagsParser.TryParse(v, out _) ? null : "Invalid event class character. Use 'Ag$lshzxeKEtmdn'.",
             normalize: v => NotifyFlagsParser.TryParse(v, out var f) ? NotifyFlagsParser.ToString(f) : v);
@@ -161,15 +163,16 @@ public sealed class ServerConfig
         Add("zset-max-listpack-entries", "128", aliases: ["zset-max-ziplist-entries"]);
         Add("zset-max-listpack-value", "64", aliases: ["zset-max-ziplist-value"]);
         Add("hll-sparse-max-bytes", "3000");
-        Add("stream-node-max-bytes", "4096", normalize: NormMemory);
+        Add("stream-node-max-bytes", "4096");
         Add("stream-node-max-entries", "100");
         Add("stream-idmp-duration", "100");
         Add("stream-idmp-maxsize", "100");
         Add("activerehashing", "yes");
-        Add("client-output-buffer-limit", "normal 0 0 0 slave 268435456 67108864 60 pubsub 33554432 8388608 60");
-        Add("client-query-buffer-limit", "1073741824", normalize: NormMemory);
-        Add("proto-max-bulk-len", "536870912", normalize: NormMemory);
-        Add("hz", "10", validate: ValidInt(1, 500));
+        Add("client-output-buffer-limit", "normal 0 0 0 slave 268435456 67108864 60 pubsub 33554432 8388608 60",
+            validate: ValidBufferLimit, normalize: v => MergeBufferLimit(Find("client-output-buffer-limit")?.Value ?? "", v));
+        Add("client-query-buffer-limit", "1073741824");
+        Add("proto-max-bulk-len", "536870912");
+        Add("hz", "10", normalize: v => RStr.TryParseLong(v, out var n) && n >= 0 && n <= int.MaxValue ? Math.Clamp(n, 1, 500).ToString(CultureInfo.InvariantCulture) : v); // updateHZ clamps
         Add("dynamic-hz", "yes");
         Add("aof-rewrite-incremental-fsync", "yes");
         Add("lfu-log-factor", "10");
@@ -216,10 +219,33 @@ public sealed class ServerConfig
         Add("web-bind", "127.0.0.1", mutable: false);
     }
 
+    private static readonly Dictionary<string, string[]> TypeTable = ConfigTypeTable.Data
+        .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+        .Select(l => l.TrimEnd('\r').Split('\t'))
+        .ToDictionary(c => c[0], c => c[1].Split(' '), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Adds a parameter. Type, bounds and mutability of Redis parameters come from <see cref="ConfigTypeTable"/>.</summary>
     public void Add(string name, string defaultValue, bool mutable = true, string[]? aliases = null,
-        Func<string, string?>? validate = null, Func<string, string>? normalize = null)
+        Func<string, string?>? validate = null, Func<string, string>? normalize = null, bool protectedConfig = false)
     {
-        var p = new ConfigParam { Name = name, Default = defaultValue, Value = defaultValue, Mutable = mutable, Aliases = aliases ?? [], Validate = validate, Normalize = normalize };
+        if (TypeTable.TryGetValue(name, out var t))
+        {
+            switch (t[0])
+            {
+                case "immutable": mutable = false; break;
+                case "bool": validate ??= ValidBool; normalize ??= NormBool; break;
+                case "enum":
+                    var values = t[1].Split(',');
+                    normalize ??= v => values.FirstOrDefault(x => x.Equals(v, StringComparison.OrdinalIgnoreCase)) ?? v;
+                    validate ??= v => values.Contains(v) ? null : "argument(s) must be one of the following: " + string.Join(", ", values);
+                    break;
+                case "int" or "mem" or "percent":
+                    validate ??= ValidNumeric(t[0], t[1], t[2]);
+                    if (t[0] != "int") normalize ??= NormMemory;
+                    break;
+            }
+        }
+        var p = new ConfigParam { Name = name, Default = defaultValue, Value = defaultValue, Mutable = mutable, Protected = protectedConfig, Aliases = aliases ?? [], Validate = validate, Normalize = normalize };
         _params[name] = p;
         foreach (var a in p.Aliases) _aliases[a] = name;
     }
@@ -245,6 +271,9 @@ public sealed class ServerConfig
         var p = Find(name);
         if (p == null) return $"Unknown option or number of arguments for CONFIG SET - '{name}'";
         if (!startup && !p.Mutable) return $"CONFIG SET failed (possibly related to argument '{name}') - can't set immutable config";
+        // "local" means local connections only in Redis; FakeRedis treats it like "yes" (assumption: dev server)
+        if (!startup && p.Protected && Get("enable-protected-configs") is not ("yes" or "local"))
+            return $"CONFIG SET failed (possibly related to argument '{name}') - can't set protected config";
         var v = p.Normalize != null ? p.Normalize(value) : value;
         var err = p.Validate?.Invoke(v);
         if (err != null) return $"CONFIG SET failed (possibly related to argument '{name}') - {err}";
@@ -329,16 +358,108 @@ public sealed class ServerConfig
     public static string? ValidBool(string v) => v is "yes" or "no" ? null : "argument must be 'yes' or 'no'";
     public static string NormBool(string v) => v.ToLowerInvariant();
 
-    public static string NormMemory(string v)
+    /// <summary>Redis numeric config parsing (string2ll for integers, memtoull for memory, "N%" for percent) and bounds.</summary>
+    public static Func<string, string?> ValidNumeric(string kind, string min, string max)
     {
-        var s = v.Trim().ToLowerInvariant();
-        long mul = 1;
-        foreach (var (suf, m) in new[] { ("kb", 1024L), ("mb", 1024L * 1024), ("gb", 1024L * 1024 * 1024), ("k", 1000L), ("m", 1000L * 1000), ("g", 1000L * 1000 * 1000), ("b", 1L) })
+        var lo = System.Numerics.BigInteger.Parse(min, CultureInfo.InvariantCulture);
+        var hi = System.Numerics.BigInteger.Parse(max, CultureInfo.InvariantCulture);
+        return v =>
         {
-            if (s.EndsWith(suf)) { mul = m; s = s[..^suf.Length]; break; }
-        }
-        return long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? (n * mul).ToString(CultureInfo.InvariantCulture) : v;
+            if (kind == "percent" && v.Length > 1 && v[^1] == '%' && RStr.TryParseLong(v[..^1], out var pct) && pct >= 0) return null;
+            System.Numerics.BigInteger n;
+            if (kind == "int")
+            {
+                if (!RStr.TryParseLong(v, out var l)) return "argument couldn't be parsed into an integer";
+                n = l;
+            }
+            else
+            {
+                if (!MemToUll(v, out var u)) return kind == "mem" ? "argument must be a memory value" : "argument must be a memory or percent value";
+                n = u;
+            }
+            return n < lo || n > hi ? $"argument must be between {min} and {max} inclusive" : null;
+        };
     }
+
+    /// <summary>Redis memtoull: digits with optional b/k/kb/m/mb/g/gb suffix (case-insensitive), no sign.</summary>
+    public static bool MemToUll(string v, out ulong value)
+    {
+        value = 0;
+        int i = 0;
+        while (i < v.Length && v[i] >= '0' && v[i] <= '9') i++;
+        ulong mul = v[i..].ToLowerInvariant() switch
+        {
+            "" or "b" => 1, "k" => 1000, "kb" => 1024, "m" => 1000_000, "mb" => 1024 * 1024,
+            "g" => 1000_000_000, "gb" => 1024L * 1024 * 1024, _ => 0,
+        };
+        if (mul == 0 || i == 0 || !ulong.TryParse(v[..i], NumberStyles.None, CultureInfo.InvariantCulture, out var n)) return false;
+        value = unchecked(n * mul);
+        return true;
+    }
+
+    private static List<string> SplitArgs(string v) => RespReader.SplitArgs(v) ?? [v];
+
+    /// <summary>setConfigClientOutputBufferLimitOption checks.</summary>
+    private static string? ValidBufferLimit(string v)
+    {
+        var a = SplitArgs(v);
+        if (a.Count % 4 != 0) return "Wrong number of arguments in buffer limit configuration.";
+        for (int j = 0; j < a.Count; j += 4)
+        {
+            if (a[j].ToLowerInvariant() is not ("normal" or "slave" or "replica" or "pubsub")) return "Invalid client class specified in buffer limit configuration.";
+            if (!MemToUll(a[j + 1], out _) || !MemToUll(a[j + 2], out _) || !long.TryParse(a[j + 3], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var secs) || secs < 0)
+                return "Error in hard, soft or soft-seconds setting in buffer limit configuration.";
+        }
+        return null;
+    }
+
+    /// <summary>Applies the given classes onto the current value; CONFIG GET always shows all three classes in bytes.</summary>
+    private static string MergeBufferLimit(string current, string v)
+    {
+        if (ValidBufferLimit(v) != null) return v;
+        var classes = new Dictionary<string, string>();
+        foreach (var src in new[] { current, v })
+        {
+            var a = SplitArgs(src);
+            for (int j = 0; j + 3 < a.Count; j += 4)
+            {
+                var cls = a[j].ToLowerInvariant() == "replica" ? "slave" : a[j].ToLowerInvariant();
+                classes[cls] = $"{NormMemory(a[j + 1])} {NormMemory(a[j + 2])} {long.Parse(a[j + 3], CultureInfo.InvariantCulture)}";
+            }
+        }
+        return string.Join(" ", new[] { "normal", "slave", "pubsub" }.Select(c => c + " " + classes.GetValueOrDefault(c, "0 0 0")));
+    }
+
+    private static string? ValidOomScoreAdjValues(string v)
+    {
+        var a = SplitArgs(v);
+        if (a.Count != 3) return "wrong number of arguments";
+        foreach (var x in a)
+            if (!long.TryParse(x, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n) || n < -2000 || n > 2000)
+                return "Invalid oom-score-adj-values, elements must be between -2000 and 2000.";
+        return null;
+    }
+
+    private static string? ValidPercentiles(string v)
+    {
+        foreach (var x in SplitArgs(v))
+        {
+            if (!double.TryParse(x, NumberStyles.Float, CultureInfo.InvariantCulture, out var d)) return "Invalid latency-tracking-info-percentiles parameters";
+            if (d < 0 || d > 100) return "latency-tracking-info-percentiles parameters should sit between [0.0,100.0]";
+        }
+        return null;
+    }
+
+    /// <summary>"%f" with trailing zeros trimmed, like Redis' CONFIG GET.</summary>
+    private static string NormPercentiles(string v) => ValidPercentiles(v) != null ? v : string.Join(" ", SplitArgs(v).Select(x =>
+        double.Parse(x, CultureInfo.InvariantCulture).ToString("F6", CultureInfo.InvariantCulture).TrimEnd('0').TrimEnd('.')));
+
+    /// <summary>setlocale() check. Installed locales are not known here: accept C/POSIX and ll_CC[.encoding] names (assumption).</summary>
+    private static string? ValidLocale(string v) =>
+        v is "" or "C" or "POSIX" or "C.UTF-8" || System.Text.RegularExpressions.Regex.IsMatch(v, @"^[a-z]{2,3}_[A-Z]{2}(\.[A-Za-z0-9-]+)?(@\w+)?$") ? null : "Invalid locale name";
+
+    /// <summary>Memory values are kept (and shown by CONFIG GET) as bytes.</summary>
+    public static string NormMemory(string v) => MemToUll(v, out var n) ? n.ToString(CultureInfo.InvariantCulture) : v;
 
     private static string NormSave(string v) => v.Trim() == "\"\"" ? "" : string.Join(" ", v.Split(' ', StringSplitOptions.RemoveEmptyEntries));
 

@@ -717,6 +717,7 @@ public static class StreamCommands
         int streamsArg = 0, streamsCount = 0;
         string? groupName = null, consumerName = null;
         bool noack = false;
+        long claimMinIdle = -1;
         string cmdName = xreadgroup ? "xreadgroup" : "xread";
         for (int i = 1; i < ctx.Argc; i++)
         {
@@ -754,6 +755,13 @@ public static class StreamCommands
             {
                 if (!xreadgroup) throw new RedisException("ERR The NOACK option is only supported by XREADGROUP. You called XREAD instead.");
                 noack = true;
+            }
+            else if (o == "CLAIM" && moreargs > 0)
+            {
+                // Redis 8.4. Error texts below are assumptions (not documented).
+                if (!xreadgroup) throw new RedisException("ERR The CLAIM option is only supported by XREADGROUP. You called XREAD instead.");
+                claimMinIdle = ctx.ArgLong(++i);
+                if (claimMinIdle < 0) throw new RedisException(Errors.NotInteger);
             }
             else throw new RedisException(Errors.Syntax);
         }
@@ -814,13 +822,18 @@ public static class StreamCommands
             bool serveSync = false, serveHistory = false;
             StreamConsumer? consumer = null;
             var g = groups[k];
+            var claimable = new List<StreamId>();
             if (g != null)
             {
                 if (gt != StreamId.Max) { serveSync = true; serveHistory = true; }
-                else if (s.Entries.Count > 0 && LastValidId(s) > g.LastDeliveredId)
+                else
                 {
-                    serveSync = true;
+                    // CLAIM: idle pending entries (longest idle first) are served before new ones
+                    if (claimMinIdle >= 0)
+                        claimable = g.Pel.Where(p => ctx.NowMs - p.Value.DeliveryTimeMs >= claimMinIdle)
+                            .OrderBy(p => p.Value.DeliveryTimeMs).ThenBy(p => p.Key).Select(p => p.Key).ToList();
                     gt = g.LastDeliveredId;
+                    serveSync = claimable.Count > 0 || (s.Entries.Count > 0 && LastValidId(s) > g.LastDeliveredId);
                 }
                 if (!g.Consumers.TryGetValue(consumerName!, out consumer))
                 {
@@ -844,7 +857,9 @@ public static class StreamCommands
             }
             else
             {
-                results.Add((key, ServeNew(ctx, key, groupName!, s, g, consumer!, start, count, noack)));
+                var claimed = ServeClaim(ctx, key, groupName!, s, g, consumer!, claimable, count);
+                var fresh = (ArrayReply)ServeNew(ctx, key, groupName!, s, g, consumer!, start, count > 0 ? count - claimed.Count : 0, noack, count > 0 && claimed.Count >= count);
+                results.Add((key, R.Arr(claimed.Concat(fresh.Items!))));
             }
         }
 
@@ -886,10 +901,43 @@ public static class StreamCommands
         return R.Arr(res);
     }
 
-    private static Reply ServeNew(CommandContext ctx, string key, string groupName, RStream s, StreamGroup g, StreamConsumer consumer, StreamId start, long count, bool noack)
+    /// <summary>
+    /// XREADGROUP ... CLAIM: moves idle pending entries to the consumer. Each reply entry is
+    /// [id, fields, ms since last delivery, previous delivery count] (docs list these items; exact layout assumed).
+    /// Deleted entries are dropped from the PEL like XAUTOCLAIM does (assumption).
+    /// </summary>
+    private static List<Reply> ServeClaim(CommandContext ctx, string key, string groupName, RStream s, StreamGroup g, StreamConsumer consumer, List<StreamId> ids, long count)
     {
         var res = new List<Reply>();
-        var entries = Range(s, start, StreamId.Max, count, false);
+        foreach (var id in ids)
+        {
+            if (count > 0 && res.Count >= count) break;
+            var nack = g.Pel[id];
+            var entry = FindEntry(s, id);
+            if (entry == null)
+            {
+                ctx.PropagateAsList(XClaimPropagation(key, groupName, g, id, nack));
+                RemoveNack(g, id);
+                continue;
+            }
+            long idle = ctx.NowMs - nack.DeliveryTimeMs, delivered = nack.DeliveryCount;
+            if (nack.Consumer != consumer.Name && g.Consumers.TryGetValue(nack.Consumer, out var old)) old.Pending.Remove(id);
+            nack.Consumer = consumer.Name;
+            nack.DeliveryTimeMs = ctx.NowMs;
+            nack.DeliveryCount++;
+            consumer.Pending.Add(id);
+            consumer.ActiveTimeMs = ctx.NowMs;
+            res.Add(R.Arr(IdReply(id), R.BulkArr(entry.FieldValues), R.Int(idle), R.Int(delivered)));
+            ctx.PropagateAsList(XClaimPropagation(key, groupName, g, id, nack));
+        }
+        if (ids.Count > 0) ctx.Db.Touch(key);
+        return res;
+    }
+
+    private static Reply ServeNew(CommandContext ctx, string key, string groupName, RStream s, StreamGroup g, StreamConsumer consumer, StreamId start, long count, bool noack, bool countExhausted = false)
+    {
+        var res = new List<Reply>();
+        var entries = countExhausted ? new List<StreamEntry>() : Range(s, start, StreamId.Max, count, false);
         bool propagateLastId = false;
         foreach (var e in entries)
         {
@@ -1071,9 +1119,9 @@ public static class StreamCommands
         var s = ctx.Db.Get<RStream>(key);
         StreamGroup? g = null;
         s?.Groups.TryGetValue(ctx.Arg(2), out g);
+        if (s == null || g == null) return R.Zero; // Redis checks key/group before parsing the IDs
         var ids = new List<StreamId>();
         for (int j = 3; j < ctx.Argc; j++) ids.Add(ParseId(ctx.Arg(j), 0, strict: true));
-        if (s == null || g == null) return R.Zero;
         long acked = 0;
         foreach (var id in ids)
         {

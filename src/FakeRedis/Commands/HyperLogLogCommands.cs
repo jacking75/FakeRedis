@@ -300,8 +300,8 @@ public static class HyperLogLogCommands
     {
         var v = Encode(ctx, h);
         var rs = ctx.Db.Get<RString>(key);
-        if (rs != null) { rs.Value = v; ctx.Db.Touch(key); }
-        else ctx.Db.Set(key, new RString(v));
+        if (rs != null) { rs.Value = v; rs.Raw = true; ctx.Db.Touch(key); }
+        else ctx.Db.Set(key, new RString(v) { Raw = true });
     }
 
     [RedisCommand("pfadd", -2, "write denyoom fast", 1, 1, 1, Group = "hyperloglog", Since = "2.8.9",
@@ -396,7 +396,7 @@ public static class HyperLogLogCommands
         return R.Ok;
     }
 
-    [RedisCommand("pfdebug", -3, "write denyoom admin", 2, 2, 1, Group = "hyperloglog", Since = "2.8.9",
+    [RedisCommand("pfdebug", 3, "write denyoom admin", 2, 2, 1, Group = "hyperloglog", Since = "2.8.9",
         Summary = "Internal commands for debugging HyperLogLog values.", Complexity = "N/A")]
     public static Reply PfDebug(CommandContext ctx)
     {

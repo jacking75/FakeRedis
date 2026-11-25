@@ -60,53 +60,101 @@ public static class RStr
         return true;
     }
 
-    /// <summary>Double parsing similar to Redis (strtod; accepts inf/-inf/+inf, rejects nan and spaces).</summary>
+    /// <summary>
+    /// Redis string2d / getDoubleFromObject: strtod over the whole string (decimal or hex, inf/infinity), no leading or
+    /// trailing space, no NaN, and no overflow (ERANGE to HUGE_VAL) or underflow to zero.
+    /// </summary>
     public static bool TryParseDouble(string s, out double value)
     {
         value = 0;
-        if (s.Length == 0 || char.IsWhiteSpace(s[0]) || char.IsWhiteSpace(s[^1])) return false;
+        if (s.Length == 0 || IsCSpace(s[0]) || IsCSpace(s[^1])) return false;
         var l = s.ToLowerInvariant();
-        switch (l)
-        {
-            case "inf": case "+inf": case "infinity": case "+infinity": value = double.PositiveInfinity; return true;
-            case "-inf": case "-infinity": value = double.NegativeInfinity; return true;
-        }
-        if (l.Contains("nan")) return false;
-        if (!double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out value)) return false;
-        return !double.IsNaN(value);
+        bool neg = l[0] == '-';
+        var body = l[0] is '+' or '-' ? l[1..] : l;
+        if (body is "inf" or "infinity") { value = neg ? double.NegativeInfinity : double.PositiveInfinity; return true; }
+        if (body.StartsWith("0x")) return TryParseHexDouble(body[2..], neg, out value);
+        if (body.Length == 0 || !(char.IsAsciiDigit(body[0]) || body[0] == '.')) return false;
+        if (!double.TryParse(s, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent, CultureInfo.InvariantCulture, out value))
+            return false;
+        if (double.IsInfinity(value)) return false;                                   // overflow
+        if (value == 0 && body.TakeWhile(c => c != 'e').Any(c => c is >= '1' and <= '9')) return false; // underflow
+        return true;
     }
 
-    /// <summary>Format a double the way Redis replies with it (shortest round-trip, "inf"/"-inf").</summary>
+    /// <summary>strtod hex form after "0x": hex digits with optional '.', optional binary exponent "p[+-]N".</summary>
+    private static bool TryParseHexDouble(string h, bool neg, out double value)
+    {
+        value = 0;
+        System.Numerics.BigInteger mant = 0;
+        int i = 0, digits = 0, frac = 0;
+        bool dot = false;
+        for (; i < h.Length; i++)
+        {
+            if (h[i] == '.' && !dot) { dot = true; continue; }
+            int d = char.IsAsciiHexDigit(h[i]) ? Convert.ToInt32(h[i].ToString(), 16) : -1;
+            if (d < 0) break;
+            mant = mant * 16 + d;
+            digits++;
+            if (dot) frac++;
+        }
+        if (digits == 0) return false;
+        long exp = 0;
+        if (i < h.Length && h[i] == 'p')
+        {
+            if (!long.TryParse(h[(i + 1)..], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out exp)) return false;
+            i = h.Length;
+        }
+        if (i != h.Length) return false;
+        value = Math.ScaleB((double)mant, (int)Math.Clamp(exp - 4L * frac, -100000, 100000));
+        if (neg) value = -value;
+        return !double.IsInfinity(value) && (value != 0 || mant.IsZero);
+    }
+
+    private static bool IsCSpace(char c) => c is ' ' or '\t' or '\n' or '\v' or '\f' or '\r';
+
+    /// <summary>
+    /// Redis d2string: integers within +-LLONG_MAX/2 printed as integers (double2ll), otherwise fpconv_dtoa layout.
+    /// Digits are .NET's shortest round-trip digits; Redis' grisu2 may rarely pick a different last digit (assumption).
+    /// </summary>
     public static string FormatDouble(double d)
     {
+        if (double.IsNaN(d)) return "nan";
         if (double.IsPositiveInfinity(d)) return "inf";
         if (double.IsNegativeInfinity(d)) return "-inf";
-        if (double.IsNaN(d)) return "nan";
-        if (d == 0) return d.Equals(-0.0) && double.IsNegative(d) ? "-0" : "0";
-        if (Math.Abs(d) < 1e17 && d == Math.Floor(d)) return ((long)d).ToString(CultureInfo.InvariantCulture);
-        var r = d.ToString("R", CultureInfo.InvariantCulture);
-        // .NET uses "E+17" style; Redis uses "e+17"
-        if (r.Contains('E'))
-        {
-            r = r.Replace("E", "e");
-            int e = r.IndexOf('e');
-            if (e >= 0 && e + 1 < r.Length && r[e + 1] != '-' && r[e + 1] != '+') r = r.Insert(e + 1, "+");
-        }
-        return r;
+        if (d == 0) return double.IsNegative(d) ? "-0" : "0";
+        if (d >= -4611686018427387903.0 && d <= 4611686018427387903.0 && d == Math.Floor(d))
+            return ((long)d).ToString(CultureInfo.InvariantCulture);
+
+        // shortest digits and decimal exponent K: |d| = digits * 10^K
+        var r = Math.Abs(d).ToString("R", CultureInfo.InvariantCulture);
+        int ePos = r.IndexOf('E');
+        int K = ePos < 0 ? 0 : int.Parse(r[(ePos + 1)..], CultureInfo.InvariantCulture);
+        var mant = ePos < 0 ? r : r[..ePos];
+        int dot = mant.IndexOf('.');
+        if (dot >= 0) { K -= mant.Length - dot - 1; mant = mant.Remove(dot, 1); }
+        mant = mant.TrimStart('0');
+        int trimmed = mant.Length - mant.TrimEnd('0').Length;
+        var digits = mant[..^trimmed];
+        K += trimmed;
+        return (d < 0 ? "-" : "") + FpconvEmitDigits(digits, K);
     }
 
-    /// <summary>Format for INCRBYFLOAT / HINCRBYFLOAT results (long double %.17Lg, no exponent, trailing zeros removed).</summary>
-    public static string FormatLongDouble(double d)
+    /// <summary>emit_digits() of Redis' fpconv_dtoa.c.</summary>
+    private static string FpconvEmitDigits(string digits, int K)
     {
-        if (double.IsInfinity(d)) return d > 0 ? "inf" : "-inf";
-        var s = d.ToString("R", CultureInfo.InvariantCulture);
-        if (s.Contains('E'))
+        int nd = digits.Length;
+        int exp = Math.Abs(K + nd - 1);
+        if (K >= 0 && exp < nd + 7) return digits + new string('0', K);
+        if (K < 0 && (K > -7 || exp < 4))
         {
-            s = ((decimal)d).ToString(CultureInfo.InvariantCulture);
+            int offset = nd - Math.Abs(K);
+            return offset <= 0 ? "0." + new string('0', -offset) + digits : digits[..offset] + "." + digits[offset..];
         }
-        if (s.Contains('.')) s = s.TrimEnd('0').TrimEnd('.');
-        if (s == "-0") s = "0";
-        return s;
+        var sb = new StringBuilder();
+        sb.Append(digits[0]);
+        if (nd > 1) sb.Append('.').Append(digits, 1, nd - 1);
+        sb.Append('e').Append(K + nd - 1 < 0 ? '-' : '+').Append(exp);
+        return sb.ToString();
     }
 
     public static string FormatLong(long v) => v.ToString(CultureInfo.InvariantCulture);
@@ -143,7 +191,7 @@ public static class RStr
                         if (p[0] == '\\' && p.Length >= 2)
                         {
                             p = p[1..];
-                            if (Eq(p[0], s[0], nocase)) match = true;
+                            if (p[0] == s[0]) match = true; // escaped chars compare case-sensitively in Redis
                         }
                         else if (p[0] == ']') break;
                         else if (p.Length >= 3 && p[1] == '-')
@@ -157,7 +205,7 @@ public static class RStr
                         else if (Eq(p[0], s[0], nocase)) match = true;
                         p = p[1..];
                     }
-                    if (p.Length == 0) return false; // unterminated: Redis treats as end
+                    if (p.Length == 0) p = "]".AsSpan(); // unterminated '[': Redis ends the class at the pattern end
                     if (not) match = !match;
                     if (!match) return false;
                     s = s[1..];

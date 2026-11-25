@@ -523,8 +523,8 @@ public static class AofRewriter
         }
         else
         {
-            // Use the XADD MAXLEN 0 trick to create an empty stream, like Redis.
-            yield return ["XADD", key, "MAXLEN", "0", s.LastId.ToString(), "x", "y"];
+            // Use the XADD MAXLEN 0 trick to create an empty stream, like Redis (always ID 0-1; XSETID sets the real one).
+            yield return ["XADD", key, "MAXLEN", "0", "0-1", "x", "y"];
         }
         yield return ["XSETID", key, s.LastId.ToString(), "ENTRIESADDED", I(s.EntriesAdded), "MAXDELETEDID", s.MaxDeletedId.ToString()];
         foreach (var g in s.Groups.Values)

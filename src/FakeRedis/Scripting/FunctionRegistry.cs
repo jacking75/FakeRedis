@@ -46,20 +46,21 @@ public static class FunctionRegistry
     {
         if (!code.StartsWith("#!")) throw new RedisException("ERR Missing library metadata");
         int nl = code.IndexOf('\n');
-        var shebang = nl < 0 ? code : code[..nl];
-        var parts = shebang.Split([' ', '\t', '\r', '\v', '\f'], StringSplitOptions.RemoveEmptyEntries);
+        if (nl < 0) throw new RedisException("ERR Invalid library metadata");
+        var parts = code[..nl].Split([' ', '\t', '\r', '\v', '\f'], StringSplitOptions.RemoveEmptyEntries);
         var engine = parts[0][2..];
         string? name = null;
         foreach (var part in parts.Skip(1))
         {
-            if (part.StartsWith("name=", StringComparison.OrdinalIgnoreCase)) name = part[5..];
-            else throw new RedisException($"ERR Invalid metadata value given: {part}");
+            if (!part.StartsWith("name=", StringComparison.OrdinalIgnoreCase)) throw new RedisException($"ERR Invalid metadata value given: {part}");
+            if (name != null) throw new RedisException("ERR Invalid metadata value, name argument was given multiple times");
+            name = part[5..];
         }
         if (name == null) throw new RedisException("ERR Library name was not given");
         if (!engine.Equals("lua", StringComparison.OrdinalIgnoreCase)) throw new RedisException($"ERR Engine '{engine}' not found");
         if (!LuaEngine.IsValidName(name))
             throw new RedisException("ERR Library names can only contain letters, numbers, or underscores(_) and must be at least one character long");
-        return (name, nl < 0 ? "" : code[nl..]);
+        return (name, code[nl..]);
     }
 
     /// <summary>Compiles and runs the library code in a fresh Lua VM, collecting redis.register_function calls.</summary>

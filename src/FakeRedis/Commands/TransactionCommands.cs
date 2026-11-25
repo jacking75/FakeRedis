@@ -5,7 +5,7 @@ namespace FakeRedis.Commands;
 
 public static class TransactionCommands
 {
-    [RedisCommand("multi", 1, "noscript loading stale fast allow_busy no_multi", Group = "transactions", Summary = "Starts a transaction.")]
+    [RedisCommand("multi", 1, "noscript loading stale fast allow_busy", Group = "transactions", Summary = "Starts a transaction.")]
     public static Reply Multi(CommandContext ctx)
     {
         if (ctx.Client.InMulti) throw new RedisException("ERR MULTI calls can not be nested");
@@ -58,7 +58,7 @@ public static class TransactionCommands
         return R.Arr(replies);
     }
 
-    [RedisCommand("watch", -2, "noscript loading stale fast allow_busy no_multi", 1, -1, 1, Group = "transactions", Summary = "Monitors changes to keys to determine the execution of a transaction.", Since = "2.2.0")]
+    [RedisCommand("watch", -2, "noscript loading stale fast allow_busy", 1, -1, 1, Group = "transactions", Summary = "Monitors changes to keys to determine the execution of a transaction.", Since = "2.2.0")]
     public static Reply Watch(CommandContext ctx)
     {
         if (ctx.Client.InMulti) throw new RedisException("ERR WATCH inside MULTI is not allowed");

@@ -44,7 +44,7 @@ dotnet publish src/FakeRedis -c Release -r win-x64 --self-contained false -o out
 | 트랜잭션 | MULTI/EXEC/DISCARD, WATCH/UNWATCH |
 | Pub/Sub | SUBSCRIBE/PSUBSCRIBE/SSUBSCRIBE, PUBLISH/SPUBLISH, PUBSUB, 키스페이스 알림(notify-keyspace-events) |
 | 스크립트 | EVAL/EVALSHA(_RO), SCRIPT *, FUNCTION *, FCALL(_RO), cjson/cmsgpack/bit/struct 라이브러리 |
-| 영속화 | RDB(버전 12, LZF/CRC64, 구버전 RDB 읽기), 멀티파트 AOF(manifest + base + incr), SAVE/BGSAVE/BGREWRITEAOF, save 지점, DUMP/RESTORE(실제 Redis와 페이로드 호환) |
+| 영속화 | RDB(버전 12, LZF/CRC64, 구버전 RDB 읽기), 멀티파트 AOF(manifest + base + incr), SAVE/BGSAVE/BGREWRITEAOF, save 지점, DUMP/RESTORE(핵심 자료형은 실제 Redis와 페이로드 호환, 모듈 자료형은 FakeRedis 전용) |
 | 보안/관리 | AUTH/HELLO, ACL(규칙 언어, 셀렉터, ACL LOG), CLIENT *(트래킹/캐싱/PAUSE 포함), CONFIG, INFO, COMMAND *, MONITOR, SLOWLOG, LATENCY, MEMORY, DEBUG, OBJECT |
 | JSON | JSON.* 전체 (JSONPath `$`와 레거시 경로) |
 | 검색 | FT.CREATE/SEARCH/AGGREGATE/INFO/ALTER/ALIAS*/SUG*/DICT*/SYN*/SPELLCHECK, TEXT/TAG/NUMERIC/GEO/VECTOR(KNN) 필드. 전체 스캔 방식 |

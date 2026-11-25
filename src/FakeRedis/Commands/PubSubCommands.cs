@@ -7,12 +7,13 @@ public static class PubSubCommands
 {
     private static Reply SubscribeGeneric(CommandContext ctx, string kind, Func<Client, string, bool> op)
     {
+        var replies = new List<Reply>();
         for (int i = 1; i < ctx.Argc; i++)
         {
             op(ctx.Client, ctx.Arg(i));
-            ctx.Client.SendPush(R.Bulk(kind), R.Bulk(ctx.Arg(i)), R.Int(kind == "ssubscribe" ? ctx.Client.ShardChannels.Count : ctx.Client.SubscriptionCount - ctx.Client.ShardChannels.Count));
+            replies.Add(R.Push(R.Bulk(kind), R.Bulk(ctx.Arg(i)), R.Int(kind == "ssubscribe" ? ctx.Client.ShardChannels.Count : ctx.Client.SubscriptionCount - ctx.Client.ShardChannels.Count)));
         }
-        return NoReply.Instance;
+        return new SequenceReply(replies);
     }
 
     private static Reply UnsubscribeGeneric(CommandContext ctx, string kind, HashSet<string> current, Func<Client, string, bool> op)
@@ -21,37 +22,31 @@ public static class PubSubCommands
         Func<int> count = kind == "sunsubscribe"
             ? () => ctx.Client.ShardChannels.Count
             : () => ctx.Client.Channels.Count + ctx.Client.Patterns.Count;
-        if (targets.Count == 0)
-        {
-            ctx.Client.SendPush(R.Bulk(kind), R.Nil, R.Int(count()));
-            return NoReply.Instance;
-        }
+        if (targets.Count == 0) return R.Push(R.Bulk(kind), R.Nil, R.Int(count()));
+        var replies = new List<Reply>();
         foreach (var t in targets)
         {
             op(ctx.Client, t);
-            ctx.Client.SendPush(R.Bulk(kind), R.Bulk(t), R.Int(count()));
+            replies.Add(R.Push(R.Bulk(kind), R.Bulk(t), R.Int(count())));
         }
-        return NoReply.Instance;
+        return new SequenceReply(replies);
     }
 
     [RedisCommand("subscribe", -2, "pubsub noscript loading stale", Group = "pubsub", Summary = "Listens for messages published to channels.", Since = "2.0.0")]
     public static Reply Subscribe(CommandContext ctx)
     {
-        if (ctx.InMulti) throw new RedisException("ERR Command not allowed inside a transaction");
         return SubscribeGeneric(ctx, "subscribe", ctx.Server.PubSub.Subscribe);
     }
 
     [RedisCommand("psubscribe", -2, "pubsub noscript loading stale", Group = "pubsub", Summary = "Listens for messages published to channels that match one or more patterns.", Since = "2.0.0")]
     public static Reply PSubscribe(CommandContext ctx)
     {
-        if (ctx.InMulti) throw new RedisException("ERR Command not allowed inside a transaction");
         return SubscribeGeneric(ctx, "psubscribe", ctx.Server.PubSub.PSubscribe);
     }
 
     [RedisCommand("ssubscribe", -2, "pubsub noscript loading stale", 1, -1, 1, Group = "pubsub", Summary = "Listens for messages published to shard channels.", Since = "7.0.0")]
     public static Reply SSubscribe(CommandContext ctx)
     {
-        if (ctx.InMulti) throw new RedisException("ERR Command not allowed inside a transaction");
         return SubscribeGeneric(ctx, "ssubscribe", ctx.Server.PubSub.SSubscribe);
     }
 

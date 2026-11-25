@@ -52,9 +52,10 @@ public static class BitmapCommands
         if (existing != null)
         {
             existing.Value = s;
+            existing.Raw = true;
             ctx.Db.Touch(key);
         }
-        else ctx.Db.Set(key, new RString(s));
+        else ctx.Db.Set(key, new RString(s) { Raw = true });
     }
 
     [RedisCommand("setbit", 4, "write denyoom", 1, 1, 1, Group = "bitmap", Since = "2.2.0",
@@ -243,7 +244,7 @@ public static class BitmapCommands
             }
             res[i] = (char)(r & 0xFF);
         }
-        ctx.Db.Set(dest, new RString(new string(res)));
+        ctx.Db.Set(dest, new RString(new string(res)) { Raw = true });
         ctx.Notify(NotifyFlags.String, "set", dest);
         return R.Int(maxlen);
     }

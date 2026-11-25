@@ -41,7 +41,7 @@ public static class SetCommands
     public static Reply SMembers(CommandContext ctx)
     {
         var set = ctx.Db.Get<RSet>(ctx.Arg(1));
-        return set == null ? EmptySet : R.BulkSet(set.Members.ToList());
+        return set == null ? EmptySet : R.BulkSet(set.InOrder());
     }
 
     [RedisCommand("sismember", 3, "readonly fast", 1, 1, 1, Group = "set", Summary = "Determines whether a member belongs to a set.")]
@@ -161,16 +161,16 @@ public static class SetCommands
             case Op.Inter:
                 if (sets.Any(s => s == null)) return new List<string>();
                 var smallest = sets.OrderBy(s => s!.Members.Count).First()!;
-                return smallest.Members.Where(m => sets.All(s => s!.Members.Contains(m))).ToList();
+                return smallest.InOrder().Where(m => sets.All(s => s!.Members.Contains(m))).ToList();
             case Op.Union:
                 var u = new HashSet<string>(StringComparer.Ordinal);
                 var order = new List<string>();
                 foreach (var s in sets)
                     if (s != null) foreach (var m in s.Members) if (u.Add(m)) order.Add(m);
-                return order;
+                return RSet.SortIfIntset(order); // Redis builds the result in a set that starts as an intset
             default:
                 if (sets[0] == null) return new List<string>();
-                return sets[0]!.Members.Where(m => !sets.Skip(1).Any(s => s != null && s.Members.Contains(m))).ToList();
+                return RSet.SortIfIntset(sets[0]!.Members.Where(m => !sets.Skip(1).Any(s => s != null && s.Members.Contains(m))).ToList());
         }
     }
 
@@ -233,5 +233,5 @@ public static class SetCommands
 
     [RedisCommand("sscan", -3, "readonly", 1, 1, 1, Group = "set", Since = "2.8.0", Summary = "Iterates over members of a set.", Complexity = "O(1) for every call. O(N) for a complete iteration.")]
     public static Reply SScan(CommandContext ctx) =>
-        Coll.Scan(ctx, () => ctx.Db.Get<RSet>(ctx.Arg(1)), o => ((RSet)o).Members.Select(m => (m, (string?)null)).ToList());
+        Coll.Scan(ctx, () => ctx.Db.Get<RSet>(ctx.Arg(1)), o => ((RSet)o).InOrder().Select(m => (m, (string?)null)).ToList());
 }
