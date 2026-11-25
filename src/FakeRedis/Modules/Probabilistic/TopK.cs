@@ -81,7 +81,7 @@ public sealed class TopK : RedisObject, IModuleValue
     {
         var top = new JsonArray();
         foreach (var item in Sorted())
-            top.Add(new JsonObject { ["item"] = RStr.ToUtf8(item), ["count"] = Counts.GetValueOrDefault(item) });
+            top.Add((JsonNode)new JsonObject { ["item"] = RStr.ToUtf8(item), ["count"] = Counts.GetValueOrDefault(item) });
         return new JsonObject { ["type"] = "topk", ["k"] = K, ["width"] = Width, ["depth"] = Depth, ["decay"] = Decay, ["top"] = top };
     }
 }

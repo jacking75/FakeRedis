@@ -1,4 +1,4 @@
-using System.Text;
+using System.Buffers;
 using System.Text.Json;
 using FakeRedis.Protocol;
 using FakeRedis.Server;
@@ -22,7 +22,7 @@ public sealed class RSugDict : RedisObject, IModuleValue
     {
         var arr = new System.Text.Json.Nodes.JsonArray();
         foreach (var e in Entries)
-            arr.Add(new System.Text.Json.Nodes.JsonObject { ["string"] = RStr.ToUtf8(e.Text), ["score"] = e.Score, ["payload"] = e.Payload == null ? null : RStr.ToUtf8(e.Payload) });
+            arr.Add((System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject { ["string"] = RStr.ToUtf8(e.Text), ["score"] = e.Score, ["payload"] = e.Payload == null ? null : RStr.ToUtf8(e.Payload) });
         return arr;
     }
 
@@ -30,10 +30,25 @@ public sealed class RSugDict : RedisObject, IModuleValue
     public string ModuleTypeName => ModuleType;
     public int EncodingVersion => 1;
 
+    /// <summary>[[text, score, payload|null], ...] (Utf8JsonWriter: no reflection-based JsonSerializer, so it works trimmed).</summary>
     public byte[] SaveModule()
     {
-        var list = Entries.Select(e => new object?[] { e.Text, e.Score, e.Payload }).ToList();
-        return System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(list));
+        var buf = new ArrayBufferWriter<byte>();
+        using (var w = new Utf8JsonWriter(buf))
+        {
+            w.WriteStartArray();
+            foreach (var e in Entries)
+            {
+                w.WriteStartArray();
+                w.WriteStringValue(e.Text);
+                w.WriteNumberValue(e.Score);
+                if (e.Payload == null) w.WriteNullValue();
+                else w.WriteStringValue(e.Payload);
+                w.WriteEndArray();
+            }
+            w.WriteEndArray();
+        }
+        return buf.WrittenSpan.ToArray();
     }
 
     public static RSugDict Load(byte[] payload, int encver)
@@ -149,13 +164,38 @@ public static class SearchPersistence
     public static byte[] Save(RedisServer server)
     {
         var st = SearchState.Get(server);
-        var obj = new Dictionary<string, object>
+        var buf = new ArrayBufferWriter<byte>();
+        using (var w = new Utf8JsonWriter(buf))
         {
-            ["defs"] = st.Indexes.Values.SelectMany(i => i.Definition.Select(d => new Dictionary<string, object> { ["db"] = i.DbIndex, ["args"] = d })).ToList(),
-            ["aliases"] = st.Aliases,
-            ["dicts"] = st.Dicts.ToDictionary(kv => kv.Key, kv => kv.Value.ToList()),
-        };
-        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(obj));
+            w.WriteStartObject();
+            w.WriteStartArray("defs");
+            foreach (var i in st.Indexes.Values)
+            {
+                foreach (var d in i.Definition)
+                {
+                    w.WriteStartObject();
+                    w.WriteNumber("db", i.DbIndex);
+                    w.WriteStartArray("args");
+                    foreach (var a in d) w.WriteStringValue(a);
+                    w.WriteEndArray();
+                    w.WriteEndObject();
+                }
+            }
+            w.WriteEndArray();
+            w.WriteStartObject("aliases");
+            foreach (var (alias, index) in st.Aliases) w.WriteString(alias, index);
+            w.WriteEndObject();
+            w.WriteStartObject("dicts");
+            foreach (var (name, terms) in st.Dicts)
+            {
+                w.WriteStartArray(name);
+                foreach (var t in terms) w.WriteStringValue(t);
+                w.WriteEndArray();
+            }
+            w.WriteEndObject();
+            w.WriteEndObject();
+        }
+        return buf.WrittenSpan.ToArray();
     }
 
     /// <summary>Replaces current index definitions with the saved ones. Errors in single definitions are ignored.</summary>

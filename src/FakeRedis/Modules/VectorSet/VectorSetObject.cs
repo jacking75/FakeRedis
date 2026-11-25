@@ -158,7 +158,7 @@ public sealed class VectorSetObject : RedisObject, IModuleValue
         var elements = new JsonArray();
         foreach (var (name, n) in Nodes.OrderBy(kv => kv.Key, StringComparer.Ordinal))
         {
-            elements.Add(new JsonObject
+            elements.Add((JsonNode)new JsonObject
             {
                 ["element"] = RStr.ToUtf8(name),
                 ["vector"] = new JsonArray(Embedding(n).Select(x => (JsonNode?)JsonValue.Create((double)x)).ToArray()),

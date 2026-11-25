@@ -23,6 +23,10 @@ public sealed class Database(RedisServer server, int index)
     /// <summary>Creation sequence per key, used to implement SCAN cursors with Redis' guarantees.</summary>
     private Dictionary<string, long> _seq = new(StringComparer.Ordinal);
     private long _nextSeq = 1;
+    /// <summary>Lower bound of every value in <see cref="_expires"/>: active expiration skips the scan before it.</summary>
+    private long _nextExpireMs = long.MaxValue;
+    /// <summary>Keys that may hold a hash with field TTLs (superset; stale entries are dropped by <see cref="ActiveExpire"/>).</summary>
+    private HashSet<string> _fieldTtlKeys = new(StringComparer.Ordinal);
 
     public int Count => _dict.Count;
     public int ExpiresCount => _expires.Count;
@@ -117,6 +121,7 @@ public sealed class Database(RedisServer server, int index)
         _dict[key] = value;
         if (isNew) _seq[key] = _nextSeq++;
         if (!keepTtl) _expires.Remove(key);
+        if (value is RHash { FieldExpires.Count: > 0 }) _fieldTtlKeys.Add(key);
         if (isNew) Server.Notify(this, NotifyFlags.New, "new", key);
         Touch(key);
     }
@@ -149,6 +154,7 @@ public sealed class Database(RedisServer server, int index)
         _dict.Remove(key);
         _expires.Remove(key);
         _seq.Remove(key);
+        _fieldTtlKeys.Remove(key);
     }
 
     /// <summary>Absolute expiration in unix ms, or -1 if none. Key must exist.</summary>
@@ -158,8 +164,12 @@ public sealed class Database(RedisServer server, int index)
     {
         if (!_dict.ContainsKey(key)) return;
         _expires[key] = unixMs;
+        _nextExpireMs = Math.Min(_nextExpireMs, unixMs);
         Touch(key);
     }
+
+    /// <summary>Call after giving a field of the hash stored at <paramref name="key"/> a TTL (active field expiration).</summary>
+    public void TrackFieldTtl(string key) => _fieldTtlKeys.Add(key);
 
     public bool Persist(string key)
     {
@@ -198,6 +208,7 @@ public sealed class Database(RedisServer server, int index)
         _dict.Clear();
         _expires.Clear();
         _seq.Clear();
+        _fieldTtlKeys.Clear();
         foreach (var k in keys) Server.SignalKeyModified(this, k);
         Server.Dirty += keys.Count;
     }
@@ -207,7 +218,9 @@ public sealed class Database(RedisServer server, int index)
     {
         if (!_dict.ContainsKey(key)) _seq[key] = _nextSeq++;
         _dict[key] = value;
-        if (expireMs >= 0) _expires[key] = expireMs; else _expires.Remove(key);
+        if (expireMs >= 0) { _expires[key] = expireMs; _nextExpireMs = Math.Min(_nextExpireMs, expireMs); }
+        else _expires.Remove(key);
+        if (value is RHash { FieldExpires.Count: > 0 }) _fieldTtlKeys.Add(key);
     }
 
     /// <summary>Swaps the content with another database (SWAPDB).</summary>
@@ -216,6 +229,8 @@ public sealed class Database(RedisServer server, int index)
         (_dict, other._dict) = (other._dict, _dict);
         (_expires, other._expires) = (other._expires, _expires);
         (_seq, other._seq) = (other._seq, _seq);
+        (_nextExpireMs, other._nextExpireMs) = (other._nextExpireMs, _nextExpireMs);
+        (_fieldTtlKeys, other._fieldTtlKeys) = (other._fieldTtlKeys, _fieldTtlKeys);
         (_nextSeq, other._nextSeq) = (Math.Max(_nextSeq, other._nextSeq), Math.Max(_nextSeq, other._nextSeq));
     }
 
@@ -238,12 +253,26 @@ public sealed class Database(RedisServer server, int index)
     public void ActiveExpire()
     {
         long now = Now;
-        foreach (var key in _expires.Where(kv => kv.Value <= now).Select(kv => kv.Key).ToList())
-            ExpireIfNeeded(key);
-        foreach (var (key, obj) in _dict.ToList())
+        if (now >= _nextExpireMs)
         {
-            if (obj is RHash h && h.FieldExpires.Count > 0)
+            var expired = new List<string>();
+            long next = long.MaxValue;
+            foreach (var (key, when) in _expires)
+            {
+                if (when <= now) expired.Add(key);
+                else next = Math.Min(next, when);
+            }
+            foreach (var key in expired)
+                if (!ExpireIfNeeded(key) && _expires.TryGetValue(key, out var when)) next = Math.Min(next, when);
+            _nextExpireMs = next;
+        }
+        if (_fieldTtlKeys.Count == 0) return;
+        foreach (var key in _fieldTtlKeys.ToList())
+        {
+            if (_dict.GetValueOrDefault(key) is RHash { FieldExpires.Count: > 0 } h)
                 Server.ExpireHashFields(this, key, h);
+            else
+                _fieldTtlKeys.Remove(key);
         }
     }
 }

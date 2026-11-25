@@ -4,6 +4,7 @@
 
 - **인터페이스는 진짜와 같게**: 최신 Redis(8.4 호환으로 보고)와 같은 명령어, 인자, 응답, 오류 메시지를 목표로 합니다. RESP2/RESP3를 모두 지원하므로 기존 Redis 클라이언트(StackExchange.Redis, redis-cli, ioredis, redis-py 등)를 그대로 붙이면 됩니다.
 - **성능은 가짜**: 개발용이라 데이터가 적다는 전제로 내부 구현은 가장 단순한 방식입니다(정렬 리스트, 전체 스캔, 정확한 카운트 등).
+- **PC 자원은 조금만**: 개발에 지장을 주지 않도록 유휴 상태에서는 CPU를 거의 쓰지 않고, 빈 상태의 메모리는 약 10MB(private, 워킹셋 약 30MB)입니다. 웹 UI를 켜도 같습니다(Windows x64 측정).
 - **기본은 메모리 저장**이고, 설정하면 실제 Redis와 같은 형식의 **RDB / AOF 파일**로 저장합니다.
 - **Lua 스크립트**(EVAL, Functions)를 지원합니다.
 - **내장 웹 UI**: 저장된 데이터를 보고 Redis 명령 없이 바로 수정할 수 있습니다.
@@ -31,12 +32,12 @@ echo 'maxmemory 128mb' | bins/FakeRedis -
 
 ### 실행 파일 만들기
 
-`dotnet build`를 하면 현재 OS용 단일 실행 파일이 저장소 루트의 `bins/`에 만들어집니다(Windows는 `bins/FakeRedis.exe`, 런타임 포함, 약 110MB).
+`dotnet build`를 하면 현재 OS용 단일 실행 파일이 저장소 루트의 `bins/`에 만들어집니다(Windows는 `bins/FakeRedis.exe`, 런타임 포함, 약 28MB). `-c` 옵션과 관계없이 항상 Release 빌드입니다.
 
 다른 OS용 파일은 publish로 만듭니다.
 
 ```bash
-# 런타임 포함 단일 실행 파일 (.NET 설치가 필요 없음, 약 110MB)
+# 런타임 포함 단일 실행 파일 (.NET 설치가 필요 없음, 약 28MB)
 dotnet publish src/FakeRedis -c Release -r win-x64 -o out      # Windows
 dotnet publish src/FakeRedis -c Release -r linux-x64 -o out    # Linux
 dotnet publish src/FakeRedis -c Release -r osx-arm64 -o out    # macOS

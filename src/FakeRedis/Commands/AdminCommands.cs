@@ -168,7 +168,11 @@ public sealed class AdminFeature : IServerFeature
         if (cmd == null) return false;
         if (cmd.IsWrite || cmd.HasFlag("may_replicate")) return true;
         if (cmd.Name == "exec")
-            return client.MultiQueue.Any(q => server.Resolve(q, out _) is { } c && (c.IsWrite || c.HasFlag("may_replicate")));
+        {
+            // a loop, not Any(lambda): a lambda capturing server would allocate a closure on every call
+            foreach (var q in client.MultiQueue)
+                if (server.Resolve(q, out _) is { } c && (c.IsWrite || c.HasFlag("may_replicate"))) return true;
+        }
         return false;
     }
 
@@ -210,7 +214,7 @@ public static class AdminCommands
     {
         if (ctx.InMulti) throw new RedisException("ERR MONITOR isn't allowed for DENY BLOCKING client");
         if (ctx.Client.IsMonitor) return NoReply.Instance;
-        ctx.Client.IsMonitor = true;
+        ctx.Server.SetMonitor(ctx.Client, true);
         return R.Ok;
     }
 

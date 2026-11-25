@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Trim warning suppressions for MoonSharp (not trim-annotated). MoonSharp.Interpreter is a TrimmerRootAssembly, so all of
+  its own code is kept; these warnings are about reflection on types handed to it at run time. Each one is suppressed only
+  on the method that produces it. Verified by running the Lua/Functions test set against the trimmed exe.
+-->
+<linker>
+  <assembly fullname="MoonSharp.Interpreter">
+
+    <!-- Reflection shims used by StandardUserDataDescriptor / ModuleRegister / DescriptorHelpers. MoonSharp only reflects on
+         userdata types: its own (EventFacade, AnonWrapper, EnumerableWrapper, JsonNull, the CoreLib modules) and FakeRedis'
+         LuaNullMarker. Both assemblies are TrimmerRootAssembly, so every member of those types is kept. -->
+    <type fullname="MoonSharp.Interpreter.Compatibility.Frameworks.FrameworkClrBase">
+      <method name="GetConstructors"><attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"><argument>ILLink</argument><argument>IL2075</argument><property name="Justification">Only userdata types from rooted assemblies.</property></attribute></method>
+      <method name="GetEvents"><attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"><argument>ILLink</argument><argument>IL2075</argument><property name="Justification">Only userdata types from rooted assemblies.</property></attribute></method>
+      <method name="GetFields"><attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"><argument>ILLink</argument><argument>IL2075</argument><property name="Justification">Only userdata types from rooted assemblies.</property></attribute></method>
+      <method name="GetInterfaces"><attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"><argument>ILLink</argument><argument>IL2075</argument><property name="Justification">Only userdata types from rooted assemblies.</property></attribute></method>
+      <method name="GetMethod"><attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"><argument>ILLink</argument><argument>IL2075</argument><property name="Justification">Only userdata types from rooted assemblies (event Invoke lookup, Unity loader: unused).</property></attribute></method>
+      <method name="GetMethods"><attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"><argument>ILLink</argument><argument>IL2075</argument><property name="Justification">Only userdata and module types from rooted assemblies.</property></attribute></method>
+      <method name="GetNestedTypes"><attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"><argument>ILLink</argument><argument>IL2075</argument><property name="Justification">Only userdata types from rooted assemblies.</property></attribute></method>
+      <method name="GetProperties"><attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"><argument>ILLink</argument><argument>IL2075</argument><property name="Justification">Only userdata types from rooted assemblies.</property></attribute></method>
+      <method name="GetProperty"><attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"><argument>ILLink</argument><argument>IL2075</argument><property name="Justification">Only used by the Unity script loader, which FakeRedis does not use.</property></attribute></method>
+      <method name="GetAssemblyTypes"><attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"><argument>ILLink</argument><argument>IL2026</argument><property name="Justification">Only used by UserData.RegisterAssembly, which FakeRedis does not call.</property></attribute></method>
+    </type>
+    <type fullname="MoonSharp.Interpreter.Compatibility.Frameworks.FrameworkCurrent">
+      <method name="GetInterface"><attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"><argument>ILLink</argument><argument>IL2070</argument><property name="Justification">Only userdata types from rooted assemblies.</property></attribute></method>
+    </type>
+
+    <!-- Lua table -> CLR List<T>/Dictionary<K,V>/T[] for typed parameters of CLR methods exposed to Lua. FakeRedis exposes only
+         CallbackFunction delegates that take raw DynValue arguments, so these conversions never run. -->
+    <type fullname="MoonSharp.Interpreter.Interop.Converters.TableConversions">
+      <method name="ConvertTableToDictionaryOfGenericType"><attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"><argument>ILLink</argument><argument>IL2055</argument><property name="Justification">No CLR methods with typed parameters are exposed to Lua.</property></attribute><attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"><argument>ILLink</argument><argument>IL2067</argument><property name="Justification">No CLR methods with typed parameters are exposed to Lua.</property></attribute></method>
+      <method name="ConvertTableToListOfGenericType"><attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"><argument>ILLink</argument><argument>IL2055</argument><property name="Justification">No CLR methods with typed parameters are exposed to Lua.</property></attribute><attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"><argument>ILLink</argument><argument>IL2067</argument><property name="Justification">No CLR methods with typed parameters are exposed to Lua.</property></attribute></method>
+      <method name="ConvertTableToArrayOfGenericType"><attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"><argument>ILLink</argument><argument>IL2067</argument><property name="Justification">No CLR methods with typed parameters are exposed to Lua.</property></attribute></method>
+    </type>
+
+    <!-- Table -> CLR object property assignment (used for MoonSharp option objects) and value-type userdata constructors:
+         FakeRedis uses neither (its only userdata type, LuaNullMarker, is a class). -->
+    <type fullname="MoonSharp.Interpreter.Interop.PropertyTableAssigner">
+      <method name="TryAssignProperty"><attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"><argument>ILLink</argument><argument>IL2072</argument><property name="Justification">PropertyTableAssigner is not used by FakeRedis.</property></attribute></method>
+    </type>
+    <type fullname="MoonSharp.Interpreter.Interop.ValueTypeDefaultCtorMemberDescriptor">
+      <method name="Execute"><attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"><argument>ILLink</argument><argument>IL2072</argument><property name="Justification">No value types are registered as userdata.</property></attribute></method>
+      <method name="GetValue"><attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"><argument>ILLink</argument><argument>IL2072</argument><property name="Justification">No value types are registered as userdata.</property></attribute></method>
+    </type>
+
+    <!-- Generic extension methods: only after UserData.RegisterExtensionType, which FakeRedis does not call. -->
+    <type fullname="MoonSharp.Interpreter.Interop.UserDataRegistries.ExtensionMethodsRegistry">
+      <method name="InstantiateMethodInfo"><attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"><argument>ILLink</argument><argument>IL2060</argument><property name="Justification">No extension types are registered.</property></attribute></method>
+    </type>
+
+  </assembly>
+</linker>

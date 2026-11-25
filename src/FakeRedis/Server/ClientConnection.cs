@@ -46,17 +46,22 @@ public sealed class ClientConnection
                     break;
                 }
                 if (args == null) break;
-                _client.NetInputBytes += args.Sum(a => a.Length + 8);
+                foreach (var a in args) _client.NetInputBytes += a.Length + 8;
 
                 if (_server.BeforeCommandAsync is { } before) await before(_client, args);
 
                 Reply reply;
-                lock (_server.Lock) reply = _server.Execute(_client, args);
+                lock (_server.Lock)
+                {
+                    reply = _server.Execute(_client, args);
+                    if (reply is not BlockedReply) _client.SendReply(reply);
+                }
 
                 if (reply is BlockedReply blocked)
+                {
                     reply = await WaitBlockedAsync(args, blocked);
-
-                lock (_server.Lock) _client.SendReply(reply);
+                    lock (_server.Lock) _client.SendReply(reply);
+                }
                 if (_client.CloseAfterReply) break;
             }
         }
@@ -120,18 +125,24 @@ public sealed class ClientConnection
     private async Task WriteLoop()
     {
         var reader = _client.Outbound.Reader;
-        var buf = new ArrayBufferWriter<byte>(16 * 1024);
+        ArrayBufferWriter<byte>? buf = null; // created when replies are pipelined; most connections never need it
         try
         {
             while (await reader.WaitToReadAsync())
             {
-                buf.ResetWrittenCount();
-                while (reader.TryRead(out var chunk))
+                if (!reader.TryRead(out var chunk)) continue;
+                if (!reader.TryPeek(out _))
                 {
-                    buf.Write(chunk);
-                    if (buf.WrittenCount > 1024 * 1024) break;
+                    await _stream.WriteAsync(chunk);
+                    continue;
                 }
+                // several replies pending: coalesce them into one socket write
+                buf ??= new ArrayBufferWriter<byte>(4 * 1024);
+                buf.ResetWrittenCount();
+                buf.Write(chunk);
+                while (buf.WrittenCount <= 1024 * 1024 && reader.TryRead(out chunk)) buf.Write(chunk);
                 await _stream.WriteAsync(buf.WrittenMemory);
+                if (buf.Capacity > 64 * 1024) buf = null; // do not keep a big buffer for an idle connection
             }
             await _stream.FlushAsync();
         }

@@ -13,6 +13,11 @@ algorithm (linear scans, sorted lists, exact counting instead of sketches, brute
 visible behaviour (replies, errors, file formats) must match Redis. Cluster, replication and sentinel are out of scope
 (commands exist only where clients need them to answer sensibly).
 
+**A small footprint on the developer's PC is a goal.** The server runs next to an IDE and the application under
+development: no CPU when idle (periodic work must return immediately when there is nothing to do), little memory per
+connection, no avoidable allocations or copies on the per-command path, few threads, a small executable. This is about
+removing waste, not about throughput: keep the simple data structures.
+
 ## Layout
 
 ```
@@ -24,7 +29,8 @@ src/FakeRedis/
                              CommandContext, ServerConfig, PubSubHub, ClientConnection
   Storage/                   Database, RedisObject + core types (RString, RList, RHash, RSet, RZSet, RStream)
   Commands/                  command handlers grouped by family (one static class per family)
-  Web/                       web UI / REST API
+  Web/                       web UI / REST API: WebUiHost (routes), WebUiPage (inline HTML), HttpServer (small
+                             hand-written HTTP/1.1 server on TcpListener; ASP.NET Core is not used)
 tests/FakeRedis.Tests/      xUnit tests; TestServer starts an in-process server on a random port
 ```
 
@@ -78,7 +84,8 @@ All handler code runs while holding `RedisServer.Lock` (one global lock = Redis'
   (WATCH, blocked clients, dirty counter, client tracking). If you mutate an object obtained via `Get`, call
   `ctx.Db.Touch(key)`. After removing elements from a collection call `ctx.Db.RemoveIfEmpty(key)`.
 * Replace: `ctx.Db.Set(key, obj, keepTtl)`. Delete: `ctx.Db.Delete(key)`.
-* Hash field TTLs: call `ctx.Server.ExpireHashFields(db, key, hash)` before using an `RHash`.
+* Hash field TTLs: call `ctx.Server.ExpireHashFields(db, key, hash)` before using an `RHash`. After giving a field a
+  TTL call `ctx.Db.TrackFieldTtl(key)`, otherwise active (cron) expiration never looks at that hash.
 * Keyspace notifications: `ctx.Notify(NotifyFlags.List, "lpush", key)` with the same event names as Redis.
 * AOF propagation: by default a command that changed data is propagated as-is. For non-deterministic or relative
   commands call `ctx.PropagateAs(...)` (e.g. EXPIRE -> PEXPIREAT, SPOP -> SREM, INCRBYFLOAT -> SET KEEPTTL).
@@ -101,6 +108,18 @@ Timeouts: `ctx.ArgTimeoutSeconds(i)` (0 = forever).
 * Free-form state: `server.Extensions`, `client.Extensions`.
 * Module-like value types: derive from `RedisObject`, implement `IModuleValue` (RDB module payload) and register a
   loader in `ModuleTypeRegistry`; override `ToDisplayJson()` so the web UI can show the value.
+
+## Published executable (trimming)
+
+The self-contained exe is trimmed and ReadyToRun-compiled (`FakeRedis.csproj`). Only framework code is trimmed:
+`FakeRedis.dll` and MoonSharp are `TrimmerRootAssembly`, so reflection over our own types (command discovery,
+`IServerFeature`) keeps working. Code that makes the *framework* reflect is what breaks:
+
+* No reflection-based `System.Text.Json` (`JsonSerializer.Serialize<T>` / `Deserialize<T>` without a `JsonTypeInfo`):
+  it is disabled at run time in the trimmed exe. Use `JsonNode` / `Utf8JsonWriter` / `JsonDocument`. Pass only `JsonNode`
+  values to `JsonArray.Add` (cast: `arr.Add((JsonNode)x)`); `Add<T>` with a string or number goes through reflection.
+* The build must stay at 0 warnings: trim analyzer warnings (IL2xxx) point at code that fails only in the published exe.
+  `dotnet test` runs untrimmed code, so test changes in this area against `bins/FakeRedis.exe` too.
 
 ## Tests
 

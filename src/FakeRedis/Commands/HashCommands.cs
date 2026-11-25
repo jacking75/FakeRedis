@@ -315,6 +315,7 @@ public static class HashCommands
         }
         if (updated.Count > 0)
         {
+            ctx.Db.TrackFieldTtl(key);
             var p = new List<string> { "HPEXPIREAT", key, at.ToString() };
             if (cond != Cond.None) p.Add(cond.ToString().ToUpperInvariant());
             p.Add("FIELDS");
@@ -472,6 +473,7 @@ public static class HashCommands
             ctx.Db.Touch(key);
             if (expired.Count > 0)
             {
+                ctx.Db.TrackFieldTtl(key);
                 ctx.Notify(NotifyFlags.Hash, "hexpire", key);
                 ctx.PropagateAsList(["HPEXPIREAT", key, at!.Value.ToString(), "FIELDS", expired.Count.ToString(), .. expired]);
             }
@@ -548,6 +550,7 @@ public static class HashCommands
             {
                 foreach (var f in fields) h.FieldExpires[f] = at.Value;
                 h.UsedFieldTtl = true;
+                ctx.Db.TrackFieldTtl(key);
                 ctx.Notify(NotifyFlags.Hash, "hexpire", key);
                 var p = new List<string> { "HSETEX", key };
                 if (fnx) p.Add("FNX");

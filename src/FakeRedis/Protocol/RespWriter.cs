@@ -6,11 +6,17 @@ namespace FakeRedis.Protocol;
 /// <summary>Serializes <see cref="Reply"/> trees to RESP2 / RESP3 bytes.</summary>
 public static class RespWriter
 {
+    /// <summary>Per-thread scratch buffer reused by <see cref="Serialize"/> (only the final array is allocated per reply).</summary>
+    [ThreadStatic] private static ArrayBufferWriter<byte>? t_scratch;
+
     public static byte[] Serialize(Reply reply, int protocol)
     {
-        var buf = new ArrayBufferWriter<byte>(64);
+        var buf = t_scratch ??= new ArrayBufferWriter<byte>(256);
+        buf.ResetWrittenCount();
         Write(buf, reply, protocol);
-        return buf.WrittenSpan.ToArray();
+        var bytes = buf.WrittenSpan.ToArray();
+        if (buf.Capacity > 16 * 1024) t_scratch = null; // a big reply's buffer is not kept around
+        return bytes;
     }
 
     public static void Write(IBufferWriter<byte> w, Reply reply, int protocol)
@@ -25,7 +31,7 @@ public static class RespWriter
                 Line(w, '-', Clean(e.Message));
                 break;
             case IntReply i:
-                Line(w, ':', i.Value.ToString(CultureInfo.InvariantCulture));
+                NumLine(w, ':', i.Value);
                 break;
             case BulkReply b:
                 if (b.Value == null) { if (r3) Raw(w, "_\r\n"); else Raw(w, "$-1\r\n"); }
@@ -33,20 +39,20 @@ public static class RespWriter
                 break;
             case ArrayReply a:
                 if (a.Items == null) { if (r3) Raw(w, "_\r\n"); else Raw(w, "*-1\r\n"); break; }
-                Line(w, '*', a.Items.Count.ToString(CultureInfo.InvariantCulture));
+                NumLine(w, '*', a.Items.Count);
                 foreach (var item in a.Items) Write(w, item, protocol);
                 break;
             case MapReply m:
-                if (r3) Line(w, '%', m.Items.Count.ToString(CultureInfo.InvariantCulture));
-                else Line(w, '*', (m.Items.Count * 2).ToString(CultureInfo.InvariantCulture));
+                if (r3) NumLine(w, '%', m.Items.Count);
+                else NumLine(w, '*', m.Items.Count * 2L);
                 foreach (var kv in m.Items) { Write(w, kv.Key, protocol); Write(w, kv.Value, protocol); }
                 break;
             case SetReply st:
-                Line(w, r3 ? '~' : '*', st.Items.Count.ToString(CultureInfo.InvariantCulture));
+                NumLine(w, r3 ? '~' : '*', st.Items.Count);
                 foreach (var item in st.Items) Write(w, item, protocol);
                 break;
             case PushReply p:
-                Line(w, r3 ? '>' : '*', p.Items.Count.ToString(CultureInfo.InvariantCulture));
+                NumLine(w, r3 ? '>' : '*', p.Items.Count);
                 foreach (var item in p.Items) Write(w, item, protocol);
                 break;
             case DoubleReply d:
@@ -100,9 +106,20 @@ public static class RespWriter
         w.Advance(s.Length + 3);
     }
 
+    /// <summary>Like <see cref="Line"/> for a number, without allocating its text.</summary>
+    private static void NumLine(IBufferWriter<byte> w, char prefix, long n)
+    {
+        var span = w.GetSpan(23); // prefix + 20 chars max + CRLF
+        span[0] = (byte)prefix;
+        n.TryFormat(span[1..], out int len, default, CultureInfo.InvariantCulture);
+        span[len + 1] = (byte)'\r';
+        span[len + 2] = (byte)'\n';
+        w.Advance(len + 3);
+    }
+
     private static void Bulk(IBufferWriter<byte> w, char prefix, string s)
     {
-        Line(w, prefix, s.Length.ToString(CultureInfo.InvariantCulture));
+        NumLine(w, prefix, s.Length);
         var span = w.GetSpan(s.Length + 2);
         for (int i = 0; i < s.Length; i++) span[i] = (byte)s[i];
         span[s.Length] = (byte)'\r';
@@ -114,7 +131,7 @@ public static class RespWriter
     public static byte[] EncodeCommand(IReadOnlyList<string> args)
     {
         var buf = new ArrayBufferWriter<byte>(64);
-        Line(buf, '*', args.Count.ToString(CultureInfo.InvariantCulture));
+        NumLine(buf, '*', args.Count);
         foreach (var a in args) Bulk(buf, '$', a);
         return buf.WrittenSpan.ToArray();
     }

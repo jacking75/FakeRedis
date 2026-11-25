@@ -155,6 +155,20 @@ public class HashTests : CollectionTestBase
     }
 
     [Fact]
+    public void FieldExpirationActiveOnly()
+    {
+        // EXISTS does not expire hash fields lazily: only the cron can remove the key here
+        C.Call("HSET", "h", "a", "1");
+        Assert.Equal("[:1]", C.Call("HPEXPIRE", "h", "30", "FIELDS", "1", "a"));
+        C.Call("HSET", "h2", "a", "1");
+        Assert.Equal("+OK", C.Call("SWAPDB", "0", "1"));
+        Assert.Equal("+OK", C.Call("SELECT", "1"));
+        Thread.Sleep(400);
+        Assert.Equal(":0", C.Call("EXISTS", "h"));
+        Assert.Equal(":1", C.Call("EXISTS", "h2"));
+    }
+
+    [Fact]
     public void FieldExpirationPropagation()
     {
         C.Call("HSET", "h", "a", "1", "b", "2");

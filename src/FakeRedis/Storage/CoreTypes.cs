@@ -47,19 +47,17 @@ public sealed class RHash : RedisObject
     };
     public override long ApproxMemory => 64 + Fields.Sum(kv => (long)kv.Key.Length + kv.Value.Length + 16);
 
-    /// <summary>Removes expired fields. Returns the removed field names.</summary>
-    public List<string> RemoveExpiredFields(long nowMs)
+    /// <summary>Removes expired fields. Returns the removed field names, or null if none expired.</summary>
+    public List<string>? RemoveExpiredFields(long nowMs)
     {
-        var removed = new List<string>();
-        if (FieldExpires.Count == 0) return removed;
-        foreach (var kv in FieldExpires.ToList())
+        List<string>? removed = null;
+        foreach (var (field, at) in FieldExpires)
+            if (at <= nowMs) (removed ??= new List<string>()).Add(field);
+        if (removed == null) return null;
+        foreach (var field in removed)
         {
-            if (kv.Value <= nowMs)
-            {
-                FieldExpires.Remove(kv.Key);
-                Fields.Remove(kv.Key);
-                removed.Add(kv.Key);
-            }
+            FieldExpires.Remove(field);
+            Fields.Remove(field);
         }
         return removed;
     }

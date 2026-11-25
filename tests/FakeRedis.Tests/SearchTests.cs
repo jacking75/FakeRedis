@@ -225,6 +225,8 @@ public class SearchTests : IDisposable
         Assert.Equal("[help, hello world]", _c.Call("FT.SUGGET", "ac", "hel"));
         Assert.Equal("[help, 4, hello world, 1]", _c.Call("FT.SUGGET", "ac", "hel", "WITHSCORES"));
         Assert.Equal(":2", _c.Call("FT.SUGLEN", "ac"));
+        Assert.Equal(":2", _c.Call("FT.SUGADD", "ac", "help", "0", "INCR", "PAYLOAD", "pl"));
+        ProbabilisticTests.AssertRoundTrip(_srv, "ac", "trietype0"); // RDB payload: one entry with, one without payload
         Assert.Equal(":1", _c.Call("FT.SUGDEL", "ac", "help"));
         Assert.Equal(":0", _c.Call("FT.SUGDEL", "ac", "help"));
         Assert.Equal("[]", _c.Call("FT.SUGGET", "nokey", "x"));

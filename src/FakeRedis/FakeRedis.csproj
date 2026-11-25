@@ -1,6 +1,7 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -15,16 +16,51 @@
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <!-- dotnet build also produces a single-file executable for the current OS in <repo>/bins -->
     <RuntimeIdentifiers>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifiers>
-    <!-- Keep only the executable in the publish output (the web UI is inline, no static web assets) -->
+    <!-- Keep only the executable in the publish output -->
     <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
-    <IsTransformWebConfigDisabled>true</IsTransformWebConfigDisabled>
-    <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
+    <!-- Minimal footprint on a developer PC: a workstation, non-concurrent GC keeps one small heap and no background GC thread
+         (the SDK default is workstation GC with a concurrent background GC thread). -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <!-- No EventSource / System.Diagnostics.Metrics instrumentation (only used by dotnet-counters / dotnet-trace style tools). -->
+    <EventSourceSupport>false</EventSourceSupport>
+    <MetricsSupport>false</MetricsSupport>
   </PropertyGroup>
 
+  <!-- Self-contained builds only: trimming requires it, and a framework-dependent publish stays an untrimmed IL build. -->
+  <PropertyGroup Condition="'$(SelfContained)' == 'true'">
+    <!-- Trim unused framework code from the published exe (77 MB -> 28 MB). FakeRedis and MoonSharp are kept whole (below).
+         Also turns on the trim analyzer for every build and the trimming feature-switch defaults (e.g. no reflection-based
+         JsonSerializer) in runtimeconfig. -->
+    <PublishTrimmed>true</PublishTrimmed>
+    <!-- Trimming rewrites the framework assemblies without their precompiled code; ReadyToRun compiles them again, otherwise
+         everything is JIT-compiled and startup doubles. Composite R2R (the single-file default) starts ~10 ms faster but adds
+         6 MB to the exe and ~0.7 MB private memory. -->
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <PublishReadyToRunComposite>false</PublishReadyToRunComposite>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Kept whole: command handlers ([RedisCommand]) and IServerFeature classes are found by reflection, and MoonSharp
+         reflects on its own types. -->
+    <TrimmerRootAssembly Include="FakeRedis" />
+    <TrimmerRootAssembly Include="MoonSharp.Interpreter" />
+    <!-- Method-level suppressions of MoonSharp's trim warnings, each with the reason it is safe (SDK-internal item that passes
+         the file to ILLink as link attributes). -->
+    <_ILLinkSuppressions Include="ILLink.MoonSharp.xml" />
+  </ItemGroup>
+
+  <!-- The bins executable is always a Release build, also for a plain `dotnet build` (Debug code is not JIT-optimized). -->
   <Target Name="PublishSingleFileToBins" AfterTargets="Build" Condition="'$(_IsPublishing)' != 'true'">
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Publish"
-             Properties="RuntimeIdentifier=$(NETCoreSdkRuntimeIdentifier);PublishDir=$(MSBuildThisFileDirectory)..\..\bins\;_IsPublishing=true" />
+             Properties="Configuration=Release;RuntimeIdentifier=$(NETCoreSdkRuntimeIdentifier);PublishDir=$(MSBuildThisFileDirectory)..\..\bins\;_IsPublishing=true" />
   </Target>
+
+  <ItemGroup>
+    <!-- Cap the gen0 allocation budget at 4 MB (the default scales with the CPU cache and lets gen0 grow far larger):
+         garbage is collected sooner, so the heap stays small after bursts of commands. -->
+    <RuntimeHostConfigurationOption Include="System.GC.Gen0MaxBudget" Value="4194304" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="MoonSharp" Version="2.0.0" />

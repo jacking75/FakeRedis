@@ -1,14 +1,14 @@
 using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FakeRedis.Commands;
 using FakeRedis.Protocol;
 using FakeRedis.Server;
 using FakeRedis.Storage;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Logging;
 
 namespace FakeRedis.Web;
 
@@ -19,41 +19,46 @@ namespace FakeRedis.Web;
 /// </summary>
 public static class WebUiHost
 {
+    private const string JsonType = "application/json; charset=utf-8";
+
+    /// <summary>{"error": ...} bodies keep the relaxed escaping ASP.NET Core used for them (the other bodies use the default encoder).</summary>
+    private static readonly JsonSerializerOptions ErrorJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
+
     /// <summary>
-    /// Starts the web UI if web-port != 0. Returns the running app (dispose to stop) or null.
+    /// Starts the web UI if web-port != 0. Returns the running server (dispose to stop) or null.
     /// If the port can't be bound (e.g. a second instance) only a warning is logged: the Redis server keeps running.
     /// </summary>
-    public static IAsyncDisposable? Start(RedisServer server, int? portOverride = null)
+    public static HttpServer? Start(RedisServer server, int? portOverride = null)
     {
         int port = portOverride ?? server.Config.GetInt("web-port");
         if (port == 0 && portOverride == null) return null;
         var bind = server.Config.Get("web-bind");
-
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.Logging.ClearProviders();
-        builder.WebHost.UseUrls($"http://{(bind is "*" or "0.0.0.0" ? "0.0.0.0" : bind)}:{port}");
-        var app = builder.Build();
-        Map(app, server);
-        try { app.StartAsync().GetAwaiter().GetResult(); }
-        catch (IOException ex)
+        var host = bind is "*" or "0.0.0.0" ? "0.0.0.0" : bind;
+        // As before with Kestrel: "localhost" is loopback, a name that is not an IP address listens on all interfaces.
+        var ip = bind == "localhost" ? IPAddress.Loopback : IPAddress.TryParse(host, out var a) ? a : IPAddress.Any;
+        HttpServer http;
+        try { http = new HttpServer(new IPEndPoint(ip, port), Routes(server)); }
+        catch (SocketException ex)
         {
-            server.Log("warning", $"Web UI disabled, could not listen on {bind}:{port}: {ex.Message} (use --web-port <port> or --web-port 0)");
-            ((IDisposable)app).Dispose();
+            var reason = ex.SocketErrorCode == SocketError.AddressAlreadyInUse ? $"Failed to bind to address http://{host}:{port}: address already in use." : ex.Message;
+            server.Log("warning", $"Web UI disabled, could not listen on {bind}:{port}: {reason} (use --web-port <port> or --web-port 0)");
             return null;
         }
-        var url = app.Urls.FirstOrDefault() ?? $"http://{bind}:{port}";
+        var url = $"http://{host}:{http.Port}";
         server.Extensions["web-url"] = url;
         server.Log("notice", $"Web UI available at {url}");
-        return app;
+        return http;
     }
 
-    private static void Map(WebApplication app, RedisServer server)
-    {
-        app.MapGet("/", () => Results.Content(WebUiPage.Html, "text/html; charset=utf-8"));
+    private static List<(string, string, Func<HttpRequest, HttpResponse>)> Routes(RedisServer server) =>
+    [
+        ("GET", "/", _ => new HttpResponse { ContentType = "text/html; charset=utf-8", Body = Encoding.UTF8.GetBytes(WebUiPage.Html) }),
 
-        app.MapGet("/api/server", () => Json(ServerSummary(server)));
+        ("GET", "/api/server", _ => Json(ServerSummary(server))),
 
-        app.MapGet("/api/keys", (HttpRequest req) =>
+        ("GET", "/api/keys", req =>
         {
             int db = IntQ(req, "db", 0);
             string pattern = Q(req, "pattern") ?? "*";
@@ -75,7 +80,7 @@ public static class WebUiHost
                     if (type != null && type != "" && o.TypeName != type) continue;
                     total++;
                     if (arr.Count >= limit) continue;
-                    arr.Add(new JsonObject
+                    arr.Add((JsonNode)new JsonObject
                     {
                         ["key"] = Text(k),
                         ["binary"] = !RStr.IsValidUtf8(k),
@@ -86,9 +91,9 @@ public static class WebUiHost
                 }
                 return Json(new JsonObject { ["db"] = db, ["total"] = total, ["truncated"] = total > arr.Count, ["keys"] = arr });
             }
-        });
+        }),
 
-        app.MapGet("/api/key", (HttpRequest req) =>
+        ("GET", "/api/key", req =>
         {
             int db = IntQ(req, "db", 0);
             var key = KeyQ(req);
@@ -96,18 +101,18 @@ public static class WebUiHost
             {
                 var d = GetDb(server, db);
                 var o = d.Peek(key);
-                if (o == null) return Results.NotFound(new { error = "no such key" });
+                if (o == null) return Error(404, "no such key");
                 if (o is RHash h) server.ExpireHashFields(d, key, h);
                 o = d.Peek(key);
-                if (o == null) return Results.NotFound(new { error = "no such key" });
+                if (o == null) return Error(404, "no such key");
                 return Json(DescribeKey(server, d, key, o));
             }
-        });
+        }),
 
         // Replace the whole value of a key (create or overwrite).
-        app.MapPut("/api/key", async (HttpRequest req) =>
+        ("PUT", "/api/key", req =>
         {
-            var body = await ReadBody(req);
+            var body = ReadBody(req);
             int db = body["db"]?.GetValue<int>() ?? 0;
             var key = BodyKey(body, "key");
             var type = body["type"]?.GetValue<string>() ?? "string";
@@ -119,24 +124,24 @@ public static class WebUiHost
                 var d = GetDb(server, db);
                 long keepTtl = d.Peek(key) != null ? d.GetExpire(key) : -1;
                 var errors = Run(server, db, cmds);
-                if (errors != null) return Results.BadRequest(new { error = errors });
+                if (errors != null) return Error(400, errors);
                 if (ttlMs is > 0) Run(server, db, [["PEXPIRE", key, ttlMs.Value.ToString(CultureInfo.InvariantCulture)]]);
                 else if (ttlMs == null && keepTtl > 0) Run(server, db, [["PEXPIREAT", key, keepTtl.ToString(CultureInfo.InvariantCulture)]]);
                 var o = d.Peek(key);
                 return o == null ? Json(new JsonObject { ["deleted"] = true }) : Json(DescribeKey(server, d, key, o));
             }
-        });
+        }),
 
-        app.MapDelete("/api/key", (HttpRequest req) =>
+        ("DELETE", "/api/key", req =>
         {
             int db = IntQ(req, "db", 0);
             var key = KeyQ(req);
             lock (server.Lock) return Json(new JsonObject { ["deleted"] = ExecToJson(server, db, ["DEL", key]) });
-        });
+        }),
 
-        app.MapPost("/api/key/ttl", async (HttpRequest req) =>
+        ("POST", "/api/key/ttl", req =>
         {
-            var body = await ReadBody(req);
+            var body = ReadBody(req);
             int db = body["db"]?.GetValue<int>() ?? 0;
             var key = BodyKey(body, "key");
             long ttl = body["ttlMs"]?.GetValue<long>() ?? -1;
@@ -145,37 +150,37 @@ public static class WebUiHost
                 var r = ttl < 0
                     ? server.Execute(Fake(server, db), ["PERSIST", key])
                     : server.Execute(Fake(server, db), ["PEXPIRE", key, ttl.ToString(CultureInfo.InvariantCulture)]);
-                return r is ErrorReply e ? Results.BadRequest(new { error = e.Message }) : Json(new JsonObject { ["ok"] = true, ["ttlMs"] = TtlMs(server, GetDb(server, db), key) });
+                return r is ErrorReply e ? Error(400, e.Message) : Json(new JsonObject { ["ok"] = true, ["ttlMs"] = TtlMs(server, GetDb(server, db), key) });
             }
-        });
+        }),
 
-        app.MapPost("/api/key/rename", async (HttpRequest req) =>
+        ("POST", "/api/key/rename", req =>
         {
-            var body = await ReadBody(req);
+            var body = ReadBody(req);
             int db = body["db"]?.GetValue<int>() ?? 0;
             var key = BodyKey(body, "key");
             var newKey = BodyKey(body, "newKey");
             lock (server.Lock)
             {
                 var r = server.Execute(Fake(server, db), ["RENAME", key, newKey]);
-                return r is ErrorReply e ? Results.BadRequest(new { error = e.Message }) : Json(new JsonObject { ["ok"] = true });
+                return r is ErrorReply e ? Error(400, e.Message) : Json(new JsonObject { ["ok"] = true });
             }
-        });
+        }),
 
         // Run any Redis command (convenience console). Body: { db, args: [...] } or { db, line: "SET a b" }.
-        app.MapPost("/api/command", async (HttpRequest req) =>
+        ("POST", "/api/command", req =>
         {
-            var body = await ReadBody(req);
+            var body = ReadBody(req);
             int db = body["db"]?.GetValue<int>() ?? 0;
             int proto = body["resp"]?.GetValue<int>() ?? 2;
             List<string>? args = body["args"] is JsonArray a
                 ? a.Select(x => RStr.FromUtf8(x?.ToString() ?? "")).ToList()
                 : RespReader.SplitArgs(RStr.FromUtf8(body["line"]?.GetValue<string>() ?? ""));
-            if (args == null) return Results.BadRequest(new { error = "Invalid argument(s): unbalanced quotes" });
-            if (args.Count == 0) return Results.BadRequest(new { error = "empty command" });
+            if (args == null) return Error(400, "Invalid argument(s): unbalanced quotes");
+            if (args.Count == 0) return Error(400, "empty command");
             var name = args[0].ToLowerInvariant();
             if (name is "subscribe" or "psubscribe" or "ssubscribe" or "monitor" or "multi" or "exec" or "watch" or "shutdown" or "quit" or "hello")
-                return Results.BadRequest(new { error = $"'{name}' is not supported from the web console" });
+                return Error(400, $"'{name}' is not supported from the web console");
             lock (server.Lock)
             {
                 var fake = Fake(server, db);
@@ -183,17 +188,17 @@ public static class WebUiHost
                 var r = server.Execute(fake, args);
                 return Json(new JsonObject { ["db"] = fake.DbIndex, ["output"] = RenderCli(r), ["json"] = ReplyToJson(r) });
             }
-        });
+        }),
 
-        app.MapPost("/api/flushdb", async (HttpRequest req) =>
+        ("POST", "/api/flushdb", req =>
         {
-            var body = await ReadBody(req);
+            var body = ReadBody(req);
             int db = body["db"]?.GetValue<int>() ?? 0;
             lock (server.Lock) return Json(new JsonObject { ["result"] = ExecToJson(server, db, ["FLUSHDB"]) });
-        });
+        }),
 
         // Export a database as JSON (FakeRedis format), re-importable with POST /api/import.
-        app.MapGet("/api/export", (HttpRequest req) =>
+        ("GET", "/api/export", req =>
         {
             int db = IntQ(req, "db", 0);
             lock (server.Lock)
@@ -205,15 +210,15 @@ public static class WebUiHost
                     var o = d.Peek(k);
                     if (o == null) continue;
                     var desc = DescribeKey(server, d, k, o);
-                    arr.Add(new JsonObject { ["key"] = Text(k), ["type"] = o.TypeName, ["ttlMs"] = desc["ttlMs"]?.DeepClone(), ["value"] = desc["value"]?.DeepClone() });
+                    arr.Add((JsonNode)new JsonObject { ["key"] = Text(k), ["type"] = o.TypeName, ["ttlMs"] = desc["ttlMs"]?.DeepClone(), ["value"] = desc["value"]?.DeepClone() });
                 }
-                return Results.Text(new JsonObject { ["db"] = db, ["keys"] = arr }.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), "application/json; charset=utf-8");
+                return Json(new JsonObject { ["db"] = db, ["keys"] = arr }, Indented);
             }
-        });
+        }),
 
-        app.MapPost("/api/import", async (HttpRequest req) =>
+        ("POST", "/api/import", req =>
         {
-            var body = await ReadBody(req);
+            var body = ReadBody(req);
             int db = body["db"]?.GetValue<int>() ?? 0;
             var keys = body["keys"] as JsonArray ?? new JsonArray();
             int imported = 0;
@@ -228,62 +233,62 @@ public static class WebUiHost
                     try
                     {
                         var err = Run(server, db, BuildReplaceCommands(key, type, o["value"]));
-                        if (err != null) { errors.Add($"{Text(key)}: {err}"); continue; }
+                        if (err != null) { errors.Add((JsonNode)$"{Text(key)}: {err}"); continue; }
                         long ttl = o["ttlMs"]?.GetValue<long>() ?? -1;
                         if (ttl > 0) Run(server, db, [["PEXPIRE", key, ttl.ToString(CultureInfo.InvariantCulture)]]);
                         imported++;
                     }
-                    catch (Exception ex) { errors.Add($"{Text(key)}: {ex.Message}"); }
+                    catch (Exception ex) { errors.Add((JsonNode)$"{Text(key)}: {ex.Message}"); }
                 }
             }
             return Json(new JsonObject { ["imported"] = imported, ["errors"] = errors });
-        });
+        }),
 
         // Live feed of executed commands (Server-Sent Events).
-        app.MapGet("/api/monitor", async (HttpContext http) =>
+        ("GET", "/api/monitor", _ => new HttpResponse { ContentType = "text/event-stream", CacheControl = "no-cache", Stream = (write, ct) => Monitor(server, write, ct) }),
+    ];
+
+    private static async Task Monitor(RedisServer server, Func<string, Task> write, CancellationToken ct)
+    {
+        var channel = System.Threading.Channels.Channel.CreateBounded<string>(new System.Threading.Channels.BoundedChannelOptions(1000) { FullMode = System.Threading.Channels.BoundedChannelFullMode.DropOldest });
+        Action<Client, CommandInfo, IReadOnlyList<string>, Reply, long> handler = (c, cmd, args, reply, usec) =>
         {
-            http.Response.Headers.ContentType = "text/event-stream";
-            http.Response.Headers.CacheControl = "no-cache";
-            var channel = System.Threading.Channels.Channel.CreateBounded<string>(new System.Threading.Channels.BoundedChannelOptions(1000) { FullMode = System.Threading.Channels.BoundedChannelFullMode.DropOldest });
-            Action<Client, CommandInfo, IReadOnlyList<string>, Reply, long> handler = (c, cmd, args, reply, usec) =>
+            if (c.Extensions.ContainsKey("web")) return;
+            var line = new JsonObject
             {
-                if (c.Extensions.ContainsKey("web")) return;
-                var line = new JsonObject
-                {
-                    ["time"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                    ["db"] = c.DbIndex,
-                    ["client"] = c.IsFake ? "internal" : c.Addr,
-                    ["name"] = c.Name,
-                    ["args"] = new JsonArray(args.Take(64).Select(a => (JsonNode?)Shorten(Text(a))).ToArray()),
-                    ["error"] = reply is ErrorReply e ? e.Message : null,
-                    ["usec"] = usec,
-                }.ToJsonString();
-                channel.Writer.TryWrite(line);
-            };
-            lock (server.Lock) server.CommandExecuted += handler;
-            try
-            {
-                await http.Response.WriteAsync(": connected\n\n", http.RequestAborted);
-                await http.Response.Body.FlushAsync(http.RequestAborted);
-                await foreach (var line in channel.Reader.ReadAllAsync(http.RequestAborted))
-                {
-                    await http.Response.WriteAsync("data: " + line + "\n\n", http.RequestAborted);
-                    await http.Response.Body.FlushAsync(http.RequestAborted);
-                }
-            }
-            catch (OperationCanceledException) { }
-            finally
-            {
-                lock (server.Lock) server.CommandExecuted -= handler;
-            }
-        });
+                ["time"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                ["db"] = c.DbIndex,
+                ["client"] = c.IsFake ? "internal" : c.Addr,
+                ["name"] = c.Name,
+                ["args"] = new JsonArray(args.Take(64).Select(a => (JsonNode?)Shorten(Text(a))).ToArray()),
+                ["error"] = reply is ErrorReply e ? e.Message : null,
+                ["usec"] = usec,
+            }.ToJsonString();
+            channel.Writer.TryWrite(line);
+        };
+        lock (server.Lock) server.CommandExecuted += handler;
+        try
+        {
+            await write(": connected\n\n");
+            await foreach (var line in channel.Reader.ReadAllAsync(ct))
+                await write("data: " + line + "\n\n");
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            lock (server.Lock) server.CommandExecuted -= handler;
+        }
     }
 
     // ---------------------------------------------------------------- helpers
 
-    private static IResult Json(JsonNode node) => Results.Text(node.ToJsonString(), "application/json; charset=utf-8");
+    private static HttpResponse Json(JsonNode node, JsonSerializerOptions? options = null) =>
+        new() { ContentType = JsonType, Body = Encoding.UTF8.GetBytes(node.ToJsonString(options)) };
 
-    private static string? Q(HttpRequest req, string name) => req.Query.TryGetValue(name, out var v) ? v.ToString() : null;
+    private static HttpResponse Error(int status, string message) =>
+        new() { Status = status, ContentType = JsonType, Body = Encoding.UTF8.GetBytes(new JsonObject { ["error"] = message }.ToJsonString(ErrorJson)) };
+
+    private static string? Q(HttpRequest req, string name) => req.Query.TryGetValue(name, out var v) ? v : null;
 
     private static int IntQ(HttpRequest req, string name, int def) => int.TryParse(Q(req, name), out var v) ? v : def;
 
@@ -292,24 +297,21 @@ public static class WebUiHost
     {
         var b64 = Q(req, "keyb64");
         if (!string.IsNullOrEmpty(b64)) return RStr.FromBytes(Convert.FromBase64String(b64));
-        return RStr.FromUtf8(Q(req, "key") ?? throw new BadHttpRequestException("missing key"));
+        return RStr.FromUtf8(Q(req, "key") ?? throw new HttpError("missing key"));
     }
 
     private static string BodyKey(JsonObject body, string name)
     {
         if (body[name + "b64"] is JsonValue b && b.GetValue<string>() is { Length: > 0 } s) return RStr.FromBytes(Convert.FromBase64String(s));
-        return RStr.FromUtf8(body[name]?.GetValue<string>() ?? throw new BadHttpRequestException($"missing {name}"));
+        return RStr.FromUtf8(body[name]?.GetValue<string>() ?? throw new HttpError($"missing {name}"));
     }
 
-    private static async Task<JsonObject> ReadBody(HttpRequest req)
-    {
-        var node = await JsonNode.ParseAsync(req.Body);
-        return node as JsonObject ?? throw new BadHttpRequestException("JSON object expected");
-    }
+    private static JsonObject ReadBody(HttpRequest req) =>
+        JsonNode.Parse(new MemoryStream(req.Body)) as JsonObject ?? throw new HttpError("JSON object expected");
 
     private static Database GetDb(RedisServer server, int db)
     {
-        if (db < 0 || db >= server.Databases.Length) throw new BadHttpRequestException("DB index is out of range");
+        if (db < 0 || db >= server.Databases.Length) throw new HttpError("DB index is out of range");
         return server.Databases[db];
     }
 
@@ -362,7 +364,7 @@ public static class WebUiHost
         {
             var dbs = new JsonArray();
             foreach (var d in server.Databases)
-                dbs.Add(new JsonObject { ["index"] = d.Index, ["keys"] = d.Count, ["expires"] = d.ExpiresCount });
+                dbs.Add((JsonNode)new JsonObject { ["index"] = d.Index, ["keys"] = d.Count, ["expires"] = d.ExpiresCount });
             return new JsonObject
             {
                 ["redisVersion"] = RedisServer.RedisVersion,
@@ -417,7 +419,7 @@ public static class WebUiHost
                 foreach (var (f, v) in h.Fields)
                 {
                     long fttl = h.FieldExpires.TryGetValue(f, out var fe) ? Math.Max(0, fe - server.NowMs) : -1;
-                    fields.Add(new JsonObject { ["field"] = Text(f), ["value"] = Text(v), ["ttlMs"] = fttl });
+                    fields.Add((JsonNode)new JsonObject { ["field"] = Text(f), ["value"] = Text(v), ["ttlMs"] = fttl });
                 }
                 res["value"] = fields;
                 break;
@@ -456,7 +458,7 @@ public static class WebUiHost
             if (v.TryGetValue<double>(out var d)) return d;
             if (v.TryGetValue<string>(out var s) && RStr.TryParseDouble(s, out d)) return d;
         }
-        throw new BadHttpRequestException("invalid score");
+        throw new HttpError("invalid score");
     }
 
     private static string NodeText(JsonNode? n) => n switch
@@ -545,7 +547,7 @@ public static class WebUiHost
                 break;
             }
             default:
-                throw new BadHttpRequestException($"type '{type}' cannot be edited from the web UI; use the command console");
+                throw new HttpError($"type '{type}' cannot be edited from the web UI; use the command console");
         }
         return cmds;
     }

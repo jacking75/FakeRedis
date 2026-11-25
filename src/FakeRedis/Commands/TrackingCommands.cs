@@ -27,6 +27,8 @@ public sealed class TrackingManager
     /// <summary>key -> ids of clients that may have cached it.</summary>
     public readonly Dictionary<string, HashSet<long>> Table = new(StringComparer.Ordinal);
     private readonly List<string> _pending = new();
+    /// <summary>Clients that turned BCAST tracking on (superset: entries whose tracking is off again are pruned in Flush).</summary>
+    public readonly HashSet<Client> BcastClients = new();
 
     public TrackingManager(RedisServer server) => _server = server;
 
@@ -75,6 +77,12 @@ public sealed class TrackingManager
     public void Flush(Client? origin)
     {
         if (_pending.Count == 0) return;
+        if (BcastClients.Count > 0) BcastClients.RemoveWhere(c => State(c) is not { Bcast: true });
+        if (Table.Count == 0 && BcastClients.Count == 0)
+        {
+            _pending.Clear(); // nobody can be interested in these keys
+            return;
+        }
         var keys = _pending.Distinct().ToList();
         _pending.Clear();
         foreach (var key in keys)
@@ -92,13 +100,13 @@ public sealed class TrackingManager
             }
         }
         // broadcast mode: one message per prefix with all the matching keys
-        foreach (var c in _server.Clients.Values.ToList())
+        foreach (var c in BcastClients)
         {
-            var st = State(c);
-            if (st == null || !st.Bcast) continue;
+            var st = State(c)!;
+            if (st.NoLoop && c == origin) continue;
             foreach (var prefix in st.Prefixes)
             {
-                var matching = keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal) && !(st.NoLoop && c == origin)).ToList();
+                var matching = keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList();
                 if (matching.Count == 0) continue;
                 var payload = R.BulkArr(matching);
                 if (c == origin) (c.AfterReply ??= new()).Add(() => SendInvalidation(c, payload));
@@ -142,6 +150,7 @@ public sealed class TrackingFeature : IServerFeature
         server.KeyModified += (_, key) => tm.OnKeyModified(key);
         server.CommandExecuted += (client, cmd, args, _, _) => tm.OnCommandExecuted(client, cmd, args);
         server.Cron += () => tm.Flush(null);
+        server.ClientClosed += c => tm.BcastClients.Remove(c);
         InfoPatches.Patch("stats", (s, field) =>
         {
             if (s.Extensions.GetValueOrDefault("tracking") is not TrackingManager t) return null;
@@ -206,6 +215,7 @@ public static class TrackingCommands
             }
             c.Extensions["tracking"] = st;
             c.Extensions["tracking-redirect"] = redir;
+            if (bcast && !c.IsFake && ctx.Server.Extensions.GetValueOrDefault("tracking") is TrackingManager tm) tm.BcastClients.Add(c);
         }
         else if (ctx.ArgIs(2, "OFF"))
         {

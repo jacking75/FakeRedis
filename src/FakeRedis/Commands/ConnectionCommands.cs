@@ -40,7 +40,7 @@ public static class ConnectionCommands
         c.InMulti = false; c.MultiError = false; c.MultiQueue.Clear();
         ctx.Server.UnwatchAll(c);
         ctx.Server.PubSub.UnsubscribeAll(c);
-        c.IsMonitor = false;
+        ctx.Server.SetMonitor(c, false);
         c.DbIndex = 0;
         c.Protocol = 2;
         c.Name = null;

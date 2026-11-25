@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using FakeRedis.Protocol;
 
@@ -134,6 +135,9 @@ public sealed class CommandTable
     }
 
     /// <summary>Registers every [RedisCommand] method found in the given assembly.</summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Only called with the FakeRedis assembly, a TrimmerRootAssembly (FakeRedis.csproj): all its types and methods are kept.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Only called with the FakeRedis assembly, a TrimmerRootAssembly (FakeRedis.csproj): all its types and methods are kept.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2065", Justification = "Only called with the FakeRedis assembly, a TrimmerRootAssembly (FakeRedis.csproj): all its types and methods are kept.")]
     public void RegisterAssembly(Assembly asm)
     {
         foreach (var type in asm.GetTypes())

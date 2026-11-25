@@ -116,7 +116,7 @@ FakeRedis --port 6380 --web-port 0
 FakeRedis --port 6381 --web-port 0
 ```
 
-웹 UI 포트가 이미 쓰이고 있으면 `Web UI disabled, could not listen on ...` 경고만 남기고 Redis 서버는 계속 동작합니다. Redis 포트가 겹치면 시작에 실패합니다(위 표).
+웹 UI 포트가 이미 쓰이고 있거나 열 수 없으면 `Web UI disabled, could not listen on ...` 경고만 남기고 Redis 서버는 계속 동작합니다. Redis 포트가 겹치면 시작에 실패합니다(위 표).
 
 ## 7. 클라이언트 연결
 
@@ -153,6 +153,14 @@ curl -s http://127.0.0.1:25199/api/server
 응답 예: `{"db":0,"output":"OK","json":"OK"}`. `output`은 redis-cli 형식 문자열, `json`은 구조화된 값입니다. 오류는 `{"error":"..."}`입니다.
 
 REST로 실행한 명령은 클라이언트가 보낸 명령과 똑같이 처리됩니다(키스페이스 알림, WATCH 무효화, AOF 기록 포함). 전체 API 목록은 [README의 REST API](../README.md#rest-api)에 있습니다.
+
+웹 UI·REST API는 FakeRedis에 들어 있는 작은 HTTP/1.1 서버가 처리합니다(ASP.NET Core 미사용). 브라우저, curl, HttpClient 같은 일반 클라이언트는 그대로 쓰면 됩니다. 알아 둘 제한은 다음과 같습니다.
+
+- HTTP/1.0·1.1만 지원합니다. TLS(HTTPS)와 HTTP/2는 없습니다.
+- 요청 본문은 `Content-Length` 또는 `Transfer-Encoding: chunked`, 최대 30MB입니다. 요청 줄은 8KB, 헤더는 32KB까지입니다(넘으면 413/414/431).
+- 요청 대상은 `/경로?쿼리` 형식만 받습니다. 프록시용 절대 URL 형식(`GET http://host/path`)은 400입니다.
+- `--web-bind localhost`는 IPv4 `127.0.0.1`에서만 듣습니다(::1 아님). IP 주소가 아닌 다른 이름은 모든 IPv4 인터페이스(`0.0.0.0`)에서 듣습니다.
+- 유휴 연결을 끊는 시간 제한이 없습니다. keep-alive 연결은 클라이언트가 닫을 때까지 유지됩니다.
 
 ## 9. 지원 범위
 

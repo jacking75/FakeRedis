@@ -102,9 +102,8 @@ public class IntegrationTests : IDisposable
     [Fact]
     public async Task WebApiEditsGoThroughCommands()
     {
-        await using var web = (Microsoft.AspNetCore.Builder.WebApplication)FakeRedis.Web.WebUiHost.Start(_srv.Server, 0)!;
-        var url = web.Urls.First();
-        using var http = new HttpClient { BaseAddress = new Uri(url) };
+        await using var web = FakeRedis.Web.WebUiHost.Start(_srv.Server, 0)!;
+        using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{web.Port}") };
 
         _c.Call("CONFIG", "SET", "notify-keyspace-events", "KEA");
         using var sub = _srv.Client();
@@ -144,5 +143,45 @@ public class IntegrationTests : IDisposable
         imp.EnsureSuccessStatusCode();
         Assert.Equal(":3", _c.Call("DBSIZE"));
         Assert.Equal("[y, x]", _c.Call("LRANGE", "q", "0", "-1"));
+    }
+
+    [Fact]
+    public async Task WebApiDecodesQueryKeysOnAKeepAliveConnection()
+    {
+        await using var web = FakeRedis.Web.WebUiHost.Start(_srv.Server, 0)!;
+        using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{web.Port}") };
+        static StringContent Body(string json) => new(json, System.Text.Encoding.UTF8, "application/json"); // Content-Length body
+
+        (await http.PutAsync("/api/key", Body("""{"key":"키 +%","value":"v"}"""))).EnsureSuccessStatusCode();
+        var key = JsonNode.Parse(await http.GetStringAsync("/api/key?key=" + Uri.EscapeDataString("키 +%")))!;
+        Assert.Equal("키 +%", (string)key["key"]!);
+
+        const string b64 = "++//AA=="; // binary key whose base64 has '+', '/' and '='
+        (await http.PutAsync("/api/key", Body($$"""{"keyb64":"{{b64}}","value":"v"}"""))).EnsureSuccessStatusCode();
+        key = JsonNode.Parse(await http.GetStringAsync("/api/key?keyb64=" + Uri.EscapeDataString(b64)))!;
+        Assert.Equal(b64, (string)key["keyb64"]!);
+        Assert.Equal("""{"deleted":1}""", await (await http.DeleteAsync("/api/key?keyb64=" + Uri.EscapeDataString(b64))).Content.ReadAsStringAsync());
+
+        var missing = await http.GetAsync("/api/key?key=nosuch");
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Equal("""{"error":"no such key"}""", await missing.Content.ReadAsStringAsync());
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, (await http.GetAsync("/api/nope")).StatusCode);
+    }
+
+    [Fact]
+    public async Task WebMonitorStreamsExecutedCommands()
+    {
+        await using var web = FakeRedis.Web.WebUiHost.Start(_srv.Server, 0)!;
+        using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{web.Port}") };
+        using var resp = await http.GetAsync("/api/monitor", HttpCompletionOption.ResponseHeadersRead);
+        Assert.Equal("text/event-stream", resp.Content.Headers.ContentType!.MediaType);
+        using var reader = new StreamReader(await resp.Content.ReadAsStreamAsync());
+        Assert.Equal(": connected", await reader.ReadLineAsync());
+        Assert.Equal("", await reader.ReadLineAsync());
+
+        _c.Call("SET", "watched", "1");
+        var line = await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.StartsWith("data: ", line);
+        Assert.Equal(["SET", "watched", "1"], JsonNode.Parse(line![6..])!["args"]!.AsArray().Select(x => (string)x!));
     }
 }

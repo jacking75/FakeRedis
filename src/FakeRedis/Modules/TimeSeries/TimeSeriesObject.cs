@@ -157,10 +157,10 @@ public sealed class TimeSeriesObject : RedisObject, IModuleValue
         foreach (var kv in Labels) labels[RStr.ToUtf8(kv.Key)] = RStr.ToUtf8(kv.Value);
         var rules = new JsonArray();
         foreach (var r in Rules)
-            rules.Add(new JsonObject { ["destKey"] = RStr.ToUtf8(r.DestKey), ["bucketDuration"] = r.BucketDuration, ["aggregation"] = r.Agg, ["alignTimestamp"] = r.Align });
+            rules.Add((JsonNode)new JsonObject { ["destKey"] = RStr.ToUtf8(r.DestKey), ["bucketDuration"] = r.BucketDuration, ["aggregation"] = r.Agg, ["alignTimestamp"] = r.Align });
         var samples = new JsonArray();
         foreach (var s in Samples)
-            samples.Add(new JsonArray(s.Ts, double.IsFinite(s.Val) ? JsonValue.Create(s.Val) : JsonValue.Create(RStr.FormatDouble(s.Val))));
+            samples.Add((JsonNode)new JsonArray(s.Ts, double.IsFinite(s.Val) ? JsonValue.Create(s.Val) : JsonValue.Create(RStr.FormatDouble(s.Val))));
         return new JsonObject
         {
             ["type"] = "timeseries",

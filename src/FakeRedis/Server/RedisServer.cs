@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Sockets;
 using FakeRedis.Protocol;
@@ -86,6 +87,8 @@ public sealed class RedisServer
 
     public CancellationTokenSource ShutdownToken { get; } = new();
 
+    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Scans the FakeRedis assembly, a TrimmerRootAssembly (FakeRedis.csproj): all its types and constructors are kept.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2067", Justification = "Scans the FakeRedis assembly, a TrimmerRootAssembly (FakeRedis.csproj): all its types and constructors are kept.")]
     public RedisServer(ServerConfig? config = null)
     {
         Config = config ?? new ServerConfig();
@@ -143,7 +146,7 @@ public sealed class RedisServer
             Clients.TryRemove(c.Id, out _);
             UnwatchAll(c);
             PubSub.UnsubscribeAll(c);
-            c.IsMonitor = false;
+            SetMonitor(c, false);
             ClientClosed?.Invoke(c);
         }
     }
@@ -272,7 +275,7 @@ public sealed class RedisServer
         if (inScript && cmd.HasFlag("noscript"))
             return R.Err("ERR This Redis command is not allowed from script");
 
-        FeedMonitors(client, args, cmd);
+        if (_monitors.Count > 0) FeedMonitors(client, args, cmd);
         return Invoke(client, cmd, args, inScript, inMulti, null, false);
     }
 
@@ -282,7 +285,7 @@ public sealed class RedisServer
         var ctx = new CommandContext { Server = this, Client = client, Args = args, Command = cmd, InScript = inScript, InMulti = inMulti, BlockState = blockState, IsRetry = isRetry };
         long dirtyBefore = Dirty;
         int dbBefore = client.DbIndex;
-        var sw = Stopwatch.StartNew();
+        long started = Stopwatch.GetTimestamp();
         Reply reply;
         try
         {
@@ -297,12 +300,12 @@ public sealed class RedisServer
             Log("warning", $"Unhandled exception in '{cmd.Name}': {ex}");
             reply = R.Err("ERR " + ex.Message.Replace('\r', ' ').Replace('\n', ' '));
         }
-        sw.Stop();
+        long usec = (long)Stopwatch.GetElapsedTime(started).TotalMicroseconds;
 
         if (reply is BlockedReply) return reply;
 
         cmd.Calls++;
-        cmd.Usec += (long)sw.Elapsed.TotalMicroseconds;
+        cmd.Usec += usec;
         Stats.TotalCommands++;
         client.CommandsProcessed++;
         client.LastCommand = cmd.Name;
@@ -321,7 +324,7 @@ public sealed class RedisServer
                 Propagated(dbBefore, args);
         }
 
-        CommandExecuted?.Invoke(client, cmd, args, reply, (long)sw.Elapsed.TotalMicroseconds);
+        CommandExecuted?.Invoke(client, cmd, args, reply, usec);
         return reply;
     }
 
@@ -345,13 +348,24 @@ public sealed class RedisServer
     }
 
     // ---------------- MONITOR ----------------
+    private readonly List<Client> _monitors = new();
+
+    /// <summary>Turns MONITOR mode on/off for a client. Always use this instead of writing <see cref="Client.IsMonitor"/>.</summary>
+    public void SetMonitor(Client c, bool on)
+    {
+        if (c.IsMonitor == on) return;
+        c.IsMonitor = on;
+        if (c.IsFake) return; // fake clients are not in Clients and never receive the feed
+        if (on) _monitors.Add(c);
+        else _monitors.Remove(c);
+    }
+
     private void FeedMonitors(Client client, IReadOnlyList<string> args, CommandInfo cmd)
     {
         // EVAL/FCALL are skip_monitor but Redis feeds them explicitly so they show before the script's commands
         bool scriptCall = (cmd.Parent?.Name ?? cmd.Name) is "eval" or "evalsha" or "eval_ro" or "evalsha_ro" or "fcall" or "fcall_ro";
         if ((cmd.HasFlag("skip_monitor") && !scriptCall) || cmd.HasFlag("admin")) return;
-        var monitors = Clients.Values.Where(c => c.IsMonitor).ToList();
-        if (monitors.Count == 0) return;
+        var monitors = _monitors;
         args = RedactArgs(args);
         var now = DateTimeOffset.UtcNow;
         var ts = $"{now.ToUnixTimeSeconds()}.{(now.ToUnixTimeMilliseconds() % 1000) * 1000 + now.Microsecond:D6}";
@@ -432,7 +446,8 @@ public sealed class RedisServer
 
     public void UnregisterBlocked(Client c)
     {
-        foreach (var (k, list) in _blockedOnKey.ToList())
+        // Dictionary.Remove during enumeration is allowed (.NET Core 3.0+)
+        foreach (var (k, list) in _blockedOnKey)
         {
             list.Remove(c);
             if (list.Count == 0) _blockedOnKey.Remove(k);
@@ -464,7 +479,7 @@ public sealed class RedisServer
     {
         if (hash.FieldExpires.Count == 0 || Loading) return;
         var removed = hash.RemoveExpiredFields(NowMs);
-        if (removed.Count == 0) return;
+        if (removed == null) return;
         Stats.ExpiredFields += removed.Count;
         var del = new List<string> { "HDEL", key };
         del.AddRange(removed);

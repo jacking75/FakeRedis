@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 
 namespace FakeRedis.Protocol;
@@ -7,32 +8,47 @@ public sealed class ProtocolException(string message) : Exception(message);
 /// <summary>Reads client requests (RESP multibulk or inline commands) from a stream.</summary>
 public sealed class RespReader(Stream stream)
 {
-    private byte[] _buf = new byte[16 * 1024];
+    /// <summary>
+    /// The read buffer is rented from <see cref="ArrayPool{T}.Shared"/> only while there is unprocessed input, so an idle
+    /// connection holds no buffer. Buffers bigger than <see cref="PoolMaxSize"/> (big requests) are plain arrays left to the GC.
+    /// </summary>
+    private const int InitialSize = 4 * 1024;
+    private const int PoolMaxSize = 64 * 1024;
+
+    private byte[] _buf = [];
     private int _pos, _len;
+    /// <summary>Last line read by <see cref="ReadLineAsync"/>: _buf[_lineStart.._lineEnd), valid until the next read.</summary>
+    private int _lineStart, _lineEnd;
 
     public bool HasBufferedData => _pos < _len;
 
     /// <summary>Returns null at end of stream. Empty inline lines are skipped.</summary>
     public async ValueTask<List<string>?> ReadCommandAsync(CancellationToken ct)
     {
+        if (_pos == _len)
+        {
+            // nothing buffered: give the buffer back and wait for data with a zero-byte read (no buffer needed)
+            ReleaseBuffer(_buf);
+            _buf = [];
+            _pos = _len = 0;
+            _ = await stream.ReadAsync(Memory<byte>.Empty, ct); // always 0; EOF is detected by the next real read
+        }
         while (true)
         {
             if (!await EnsureAsync(1, ct)) return null;
             if (_buf[_pos] == '*')
             {
-                var line = await ReadLineAsync(ct);
-                if (line == null) return null;
-                if (!long.TryParse(line.AsSpan(1), out var count) || count > 1024 * 1024)
+                if (!await ReadLineAsync(ct)) return null;
+                if (!TryParseLineNumber(out var count) || count > 1024 * 1024)
                     throw new ProtocolException("ERR Protocol error: invalid multibulk length");
                 if (count <= 0) continue;
                 var args = new List<string>((int)count);
                 for (int i = 0; i < count; i++)
                 {
-                    var hdr = await ReadLineAsync(ct);
-                    if (hdr == null) return null;
-                    if (hdr.Length == 0 || hdr[0] != '$')
-                        throw new ProtocolException($"ERR Protocol error: expected '$', got '{(hdr.Length == 0 ? ' ' : hdr[0])}'");
-                    if (!long.TryParse(hdr.AsSpan(1), out var blen) || blen < 0 || blen > 512L * 1024 * 1024)
+                    if (!await ReadLineAsync(ct)) return null;
+                    if (_lineEnd == _lineStart || _buf[_lineStart] != '$')
+                        throw new ProtocolException($"ERR Protocol error: expected '$', got '{(_lineEnd == _lineStart ? ' ' : (char)_buf[_lineStart])}'");
+                    if (!TryParseLineNumber(out var blen) || blen < 0 || blen > 512L * 1024 * 1024)
                         throw new ProtocolException("ERR Protocol error: invalid bulk length");
                     if (!await EnsureAsync((int)blen + 2, ct)) return null;
                     args.Add(RStr.FromBytes(_buf.AsSpan(_pos, (int)blen)));
@@ -42,8 +58,8 @@ public sealed class RespReader(Stream stream)
             }
             else
             {
-                var line = await ReadLineAsync(ct, allowLf: true);
-                if (line == null) return null;
+                if (!await ReadLineAsync(ct, allowLf: true)) return null;
+                var line = RStr.FromBytes(_buf.AsSpan(_lineStart, _lineEnd - _lineStart));
                 var args = SplitArgs(line) ?? throw new ProtocolException("ERR Protocol error: unbalanced quotes in request");
                 if (args.Count == 0) continue;
                 return args;
@@ -60,10 +76,10 @@ public sealed class RespReader(Stream stream)
             _len -= _pos;
             _pos = 0;
         }
-        if (_buf.Length < n) Array.Resize(ref _buf, Math.Max(n, _buf.Length * 2));
+        if (_buf.Length < n) Grow(Math.Max(n, Math.Max(InitialSize, _buf.Length * 2)));
         while (_len < n)
         {
-            if (_len == _buf.Length) Array.Resize(ref _buf, _buf.Length * 2);
+            if (_len == _buf.Length) Grow(_buf.Length * 2);
             int r = await stream.ReadAsync(_buf.AsMemory(_len, _buf.Length - _len), ct);
             if (r <= 0) return false;
             _len += r;
@@ -71,7 +87,30 @@ public sealed class RespReader(Stream stream)
         return true;
     }
 
-    private async ValueTask<string?> ReadLineAsync(CancellationToken ct, bool allowLf = false)
+    private void Grow(int size)
+    {
+        var bigger = size <= PoolMaxSize ? ArrayPool<byte>.Shared.Rent(size) : new byte[size];
+        Buffer.BlockCopy(_buf, 0, bigger, 0, _len);
+        ReleaseBuffer(_buf);
+        _buf = bigger;
+    }
+
+    private static void ReleaseBuffer(byte[] buf)
+    {
+        if (buf.Length is > 0 and <= PoolMaxSize) ArrayPool<byte>.Shared.Return(buf);
+    }
+
+    /// <summary>Number after the type character of the last line (same parsing as long.TryParse on the line text).</summary>
+    private bool TryParseLineNumber(out long value)
+    {
+        int len = _lineEnd - _lineStart - 1;
+        Span<char> chars = len <= 64 ? stackalloc char[len] : new char[len];
+        for (int i = 0; i < len; i++) chars[i] = (char)_buf[_lineStart + 1 + i];
+        return long.TryParse(chars, out value);
+    }
+
+    /// <summary>Reads one line into _lineStart/_lineEnd. Returns false at end of stream.</summary>
+    private async ValueTask<bool> ReadLineAsync(CancellationToken ct, bool allowLf = false)
     {
         int scanFrom = _pos;
         while (true)
@@ -82,14 +121,15 @@ public sealed class RespReader(Stream stream)
                 int end = idx;
                 if (end > _pos && _buf[end - 1] == '\r') end--;
                 else if (!allowLf && end == _pos) { /* tolerate */ }
-                var s = RStr.FromBytes(_buf.AsSpan(_pos, end - _pos));
+                _lineStart = _pos;
+                _lineEnd = end;
                 _pos = idx + 1;
-                return s;
+                return true;
             }
             if (_len - _pos > 64 * 1024) throw new ProtocolException("ERR Protocol error: too big inline request");
             int have = _len - _pos;
             scanFrom = _pos + have;
-            if (!await EnsureAsync(have + 1, ct)) return null;
+            if (!await EnsureAsync(have + 1, ct)) return false;
             scanFrom = _pos + have;
         }
     }

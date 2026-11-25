@@ -385,8 +385,9 @@ public sealed class AclStore
         errObj = null;
         var relevant = AclDenial.Command;
         int lastIdx = 0;
-        foreach (var s in u.AllSelectors)
+        for (int i = -1; i < u.Selectors.Count; i++) // root selector first, like AllSelectors (no iterator per command)
         {
+            var s = i < 0 ? u.Root : u.Selectors[i];
             var r = CheckSelector(s, cmd, args, out var obj, out var idx);
             if (r == AclDenial.Ok) { errObj = null; return AclDenial.Ok; }
             if (r > relevant || (r == relevant && idx > lastIdx))
