@@ -47,6 +47,8 @@ dotnet publish src/FakeRedis -c Release -r win-x64 --self-contained false -o out
 
 ## 지원 기능
 
+명령별 지원 여부와 Redis 버전별 신규 기능 지원 현황은 [docs/FEATURES.md](docs/FEATURES.md)에 정리되어 있습니다.
+
 | 영역 | 내용 |
 |---|---|
 | 기본 자료형 | String, List, Hash(필드 TTL, HGETEX/HSETEX/HGETDEL 포함), Set, Sorted Set, Stream(컨슈머 그룹, 8.2 XDELEX/XACKDEL 포함), Bitmap(BITOP DIFF/ANDOR/ONE 포함), HyperLogLog(실제 HYLL 형식), Geo |

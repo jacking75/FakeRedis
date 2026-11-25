@@ -31,3 +31,5 @@ dotnet test
 구조, 명령어 추가 방법, DB 접근 규칙, 블로킹 명령, AOF 전파, 확장 방법은 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)를 따른다. 사용자용 설명은 [README.md](README.md)에 있다.
 
 다른 프로젝트의 AI 에이전트가 FakeRedis를 Redis 대신 쓸 때 보는 문서는 [docs/AGENT_USAGE.md](docs/AGENT_USAGE.md)다. 실행 인자, 기본값, 시작 실패 메시지, REST API, 실제 Redis와 다른 점처럼 사용하는 쪽에서 보이는 동작을 바꾸면 이 문서도 함께 고친다.
+
+지원 기능 목록은 [docs/FEATURES.md](docs/FEATURES.md)다. 명령이나 옵션을 추가·제거하면 이 문서의 해당 목록과 버전별 표도 함께 고친다.
