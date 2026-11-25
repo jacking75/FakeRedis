@@ -111,10 +111,12 @@ public sealed class RedisServer
         char mark = level switch { "debug" => '.', "verbose" => '-', "notice" => '*', _ => '#' };
         var line = $"{Environment.ProcessId}:M {DateTime.Now.ToString("dd MMM yyyy HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture)} {mark} {message}";
         LogWritten?.Invoke(line);
-        var file = Config.Get("logfile");
-        if (string.IsNullOrEmpty(file)) Console.WriteLine(line);
-        else try { File.AppendAllText(file, line + Environment.NewLine); } catch { }
+        if (Config.Get("logfile") == "") Console.WriteLine(line);
+        else try { File.AppendAllText(Config.LogFilePath, line + Environment.NewLine); } catch { }
+        if (Config.GetBool("syslog-enabled")) _syslog.Write(Config, level, message);
     }
+
+    private readonly Syslog _syslog = new();
 
     public event Action<string>? LogWritten;
 

@@ -8,21 +8,32 @@
 - **Lua 스크립트**(EVAL, Functions)를 지원합니다.
 - **내장 웹 UI**: 저장된 데이터를 보고 Redis 명령 없이 바로 수정할 수 있습니다.
 
+AI 코딩 에이전트에게 FakeRedis를 Redis 대신 쓰게 하려면 [docs/AGENT_USAGE.md](docs/AGENT_USAGE.md)를 알려 주세요. 실행·확인·종료 방법, 실제 Redis와 다른 점, 다른 프로젝트의 AGENTS.md에 붙여 넣을 안내문이 정리되어 있습니다.
+
 ## 실행
 
 ```bash
 # 소스에서 실행
 dotnet run --project src/FakeRedis
 
-# 옵션은 redis-server와 같은 방식 (설정 파일 + --이름 값)
+# 옵션은 redis-server와 같은 방식 (설정 파일 + --이름 값, - 는 표준 입력에서 설정 읽기)
 dotnet run --project src/FakeRedis -- --port 6380 --appendonly yes --dir ./data
 dotnet run --project src/FakeRedis -- ./redis.conf --loglevel verbose
+echo 'maxmemory 128mb' | bins/FakeRedis -
 ```
 
+명령줄 인자는 redis-server와 똑같이 처리합니다. 첫 인자가 `-`로 시작하지 않으면 설정 파일이고, `--이름 값...`은 설정 파일 뒤에 `이름 "값"...` 줄로 붙여서 함께 읽습니다. 그래서 `--save "60 1"`과 `--save 60 1`이 같고, `--save`만 쓰면 `save ""`가 됩니다. 설정 오류는 Redis와 같은 `*** FATAL CONFIG FILE ERROR ***` 형식으로 출력하고 종료 코드 1로 끝납니다.
+
+로그 옵션도 Redis와 같습니다. `--loglevel`로 레벨을 정하고, `--logfile`을 지정하면 파일에 씁니다(상대 경로는 `--dir` 기준, 열 수 없으면 시작 시 FATAL 오류). `--syslog-enabled yes`는 `--syslog-ident`, `--syslog-facility`와 함께 로컬 syslog(`/dev/log`)로도 보냅니다. Windows에는 syslog가 없어 무시됩니다.
+
 - Redis 포트: `6379`
-- 웹 UI: <http://127.0.0.1:7379> (`--web-port 0`이면 끔, `--web-bind 0.0.0.0`이면 외부 접속 허용)
+- 웹 UI: <http://127.0.0.1:25199> (`--web-port 0`이면 끔, `--web-bind 0.0.0.0`이면 외부 접속 허용)
 
 ### 실행 파일 만들기
+
+`dotnet build`를 하면 현재 OS용 단일 실행 파일이 저장소 루트의 `bins/`에 만들어집니다(Windows는 `bins/FakeRedis.exe`, 런타임 포함, 약 110MB).
+
+다른 OS용 파일은 publish로 만듭니다.
 
 ```bash
 # 런타임 포함 단일 실행 파일 (.NET 설치가 필요 없음, 약 110MB)
@@ -70,7 +81,7 @@ FakeRedis --dir ./data --appendonly yes
 
 ## 웹 UI
 
-브라우저에서 `http://127.0.0.1:7379`를 엽니다.
+브라우저에서 `http://127.0.0.1:25199`를 엽니다.
 
 - **Browser**: DB 선택, 패턴/타입 검색, 키 목록과 TTL 표시
   - 타입별 편집기: 문자열, 리스트, 해시(필드 TTL 포함), 셋, 정렬 셋, JSON. 스트림은 조회와 XADD를 지원하고, 그 밖의 모듈 타입은 조회만 할 수 있습니다.
@@ -104,13 +115,15 @@ FakeRedis --dir ./data --appendonly yes
 - BGSAVE와 BGREWRITEAOF는 백그라운드가 아니라 즉시(동기로) 실행되고, 응답 문구만 Redis와 같습니다.
 - Lua는 MoonSharp(Lua 5.2 기반)를 쓰고 Lua 5.1 함수를 보충했습니다. 일부 Lua 오류 문구와 숫자를 문자열로 바꾸는 형식은 실제 Redis(Lua 5.1)와 다를 수 있습니다.
 - `save`의 기본값은 비어 있습니다. 실제 Redis는 설정 파일이 없으면 `3600 1 300 100 60 10000`입니다. 기본은 메모리 전용으로 쓰려고 바꾼 것입니다.
+- `protected-mode` 기본값은 `no`, `enable-debug-command` 기본값은 `yes`입니다(실제 Redis는 각각 `yes`, `no`). `bind`는 실제 Redis와 같은 `* -::*`이므로 같은 네트워크에서 비밀번호 없이 접속할 수 있습니다. 막으려면 `--bind 127.0.0.1`을 주세요.
+- `maxmemory`는 값만 받고 적용하지 않습니다. 메모리 한도 초과 오류(OOM)나 키 축출(eviction)이 일어나지 않습니다.
 - 실제 Redis 8.x에서 확인하지 못하고 Redis 소스와 문서를 바탕으로 맞춘 응답 형식과 오류 문구가 일부 있습니다. 특히 FT.*, TS.*, 8.2/8.4 신규 옵션이 그렇습니다. 다른 점을 발견하면 이슈로 알려 주세요.
 
 ## 개발
 
 ```bash
 dotnet build
-dotnet test        # 268개 테스트 (in-process 서버 + 원시 RESP 클라이언트 + StackExchange.Redis)
+dotnet test        # 287개 테스트 (in-process 서버 + 원시 RESP 클라이언트 + StackExchange.Redis)
 ```
 
 구조와 코딩 규칙(명령어 추가 방법, DB 접근 규칙, 블로킹, AOF 전파)은 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)에 있습니다.

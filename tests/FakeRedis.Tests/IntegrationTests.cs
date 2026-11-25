@@ -86,6 +86,20 @@ public class IntegrationTests : IDisposable
     }
 
     [Fact]
+    public void WebUiPortInUseDoesNotStopTheServer()
+    {
+        // A second instance with the default web port must keep serving Redis clients.
+        var busy = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        busy.Start();
+        try
+        {
+            Assert.Null(FakeRedis.Web.WebUiHost.Start(_srv.Server, ((System.Net.IPEndPoint)busy.LocalEndpoint).Port));
+            Assert.Equal("+PONG", _c.Call("PING"));
+        }
+        finally { busy.Stop(); }
+    }
+
+    [Fact]
     public async Task WebApiEditsGoThroughCommands()
     {
         await using var web = (Microsoft.AspNetCore.Builder.WebApplication)FakeRedis.Web.WebUiHost.Start(_srv.Server, 0)!;

@@ -17,7 +17,7 @@ visible behaviour (replies, errors, file formats) must match Redis. Cluster, rep
 
 ```
 src/FakeRedis/
-  Program.cs                 entry point, redis-server style args (config file + --name value)
+  Program.cs                 entry point, redis-server main() style args (config file, - for stdin, --name value)
   Util/RStr.cs               binary-string helpers, Redis number parsing/formatting, glob matching
   Protocol/                  Reply model (Reply.cs), RESP2/3 writer, request reader
   Server/                    RedisServer (execution pipeline, blocking, watch, notifications), Client, CommandTable,

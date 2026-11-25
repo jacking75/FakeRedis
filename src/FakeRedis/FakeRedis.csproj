@@ -13,7 +13,18 @@
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <!-- dotnet build also produces a single-file executable for the current OS in <repo>/bins -->
+    <RuntimeIdentifiers>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifiers>
+    <!-- Keep only the executable in the publish output (the web UI is inline, no static web assets) -->
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+    <IsTransformWebConfigDisabled>true</IsTransformWebConfigDisabled>
+    <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
   </PropertyGroup>
+
+  <Target Name="PublishSingleFileToBins" AfterTargets="Build" Condition="'$(_IsPublishing)' != 'true'">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Publish"
+             Properties="RuntimeIdentifier=$(NETCoreSdkRuntimeIdentifier);PublishDir=$(MSBuildThisFileDirectory)..\..\bins\;_IsPublishing=true" />
+  </Target>
 
   <ItemGroup>
     <PackageReference Include="MoonSharp" Version="2.0.0" />

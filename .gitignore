@@ -427,3 +427,6 @@ FodyWeavers.xsd
 
 # Claude Code agent worktrees
 .claude/worktrees/
+
+# Single-file build output
+bins/

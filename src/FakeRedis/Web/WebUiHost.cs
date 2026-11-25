@@ -19,7 +19,10 @@ namespace FakeRedis.Web;
 /// </summary>
 public static class WebUiHost
 {
-    /// <summary>Starts the web UI if web-port != 0. Returns the running app (dispose to stop) or null.</summary>
+    /// <summary>
+    /// Starts the web UI if web-port != 0. Returns the running app (dispose to stop) or null.
+    /// If the port can't be bound (e.g. a second instance) only a warning is logged: the Redis server keeps running.
+    /// </summary>
     public static IAsyncDisposable? Start(RedisServer server, int? portOverride = null)
     {
         int port = portOverride ?? server.Config.GetInt("web-port");
@@ -31,7 +34,13 @@ public static class WebUiHost
         builder.WebHost.UseUrls($"http://{(bind is "*" or "0.0.0.0" ? "0.0.0.0" : bind)}:{port}");
         var app = builder.Build();
         Map(app, server);
-        app.StartAsync().GetAwaiter().GetResult();
+        try { app.StartAsync().GetAwaiter().GetResult(); }
+        catch (IOException ex)
+        {
+            server.Log("warning", $"Web UI disabled, could not listen on {bind}:{port}: {ex.Message} (use --web-port <port> or --web-port 0)");
+            ((IDisposable)app).Dispose();
+            return null;
+        }
         var url = app.Urls.FirstOrDefault() ?? $"http://{bind}:{port}";
         server.Extensions["web-url"] = url;
         server.Log("notice", $"Web UI available at {url}");

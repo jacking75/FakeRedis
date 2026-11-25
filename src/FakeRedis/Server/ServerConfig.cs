@@ -53,7 +53,10 @@ public sealed class ServerConfig
         Add("pidfile", "", mutable: false);
         Add("loglevel", "notice");
         Add("logfile", "", mutable: false);
-        Add("syslog-enabled", "no");
+        Add("syslog-enabled", "no", validate: ValidBool, normalize: NormBool);
+        Add("syslog-ident", "redis");
+        Add("syslog-facility", "local0", normalize: v => v.ToLowerInvariant(),
+            validate: v => SyslogFacilities.Contains(v) ? null : "argument(s) must be one of the following: " + string.Join(", ", SyslogFacilities));
         Add("databases", "16", validate: ValidInt(1, int.MaxValue));
         Add("always-show-logo", "no");
         Add("set-proc-title", "yes");
@@ -215,7 +218,7 @@ public sealed class ServerConfig
         Add("cf-max-expansions", "32");
         Add("cf-max-iterations", "20");
         // FakeRedis specific
-        Add("web-port", "7379", mutable: false, validate: ValidInt(0, 65535));
+        Add("web-port", "25199", mutable: false, validate: ValidInt(0, 65535));
         Add("web-bind", "127.0.0.1", mutable: false);
     }
 
@@ -274,15 +277,21 @@ public sealed class ServerConfig
         // "local" means local connections only in Redis; FakeRedis treats it like "yes" (assumption: dev server)
         if (!startup && p.Protected && Get("enable-protected-configs") is not ("yes" or "local"))
             return $"CONFIG SET failed (possibly related to argument '{name}') - can't set protected config";
+        var err = Apply(p, value);
+        return err == null ? null : $"CONFIG SET failed (possibly related to argument '{name}') - {err}";
+    }
+
+    private string? Apply(ConfigParam p, string value)
+    {
         var v = p.Normalize != null ? p.Normalize(value) : value;
         var err = p.Validate?.Invoke(v);
-        if (err != null) return $"CONFIG SET failed (possibly related to argument '{name}') - {err}";
+        if (err != null) return err;
         p.Value = v;
         Changed?.Invoke(p.Name, v);
         return null;
     }
 
-    /// <summary>Parses redis.conf style text. Throws on errors.</summary>
+    /// <summary>Parses redis.conf style text. Throws on errors with Redis' "FATAL CONFIG FILE ERROR" text.</summary>
     public void LoadConfigText(string text, string? sourcePath = null)
     {
         int lineNo = 0;
@@ -291,7 +300,7 @@ public sealed class ServerConfig
             lineNo++;
             var line = raw.Trim();
             if (line.Length == 0 || line[0] == '#') continue;
-            var parts = RespReader.SplitArgs(line) ?? throw new InvalidOperationException($"Unbalanced quotes in configuration line {lineNo}");
+            var parts = RespReader.SplitArgs(line) ?? throw FatalConfigError(lineNo, line, "Unbalanced quotes in configuration line");
             if (parts.Count == 0) continue;
             var name = parts[0].ToLowerInvariant();
             if (name == "include")
@@ -303,13 +312,40 @@ public sealed class ServerConfig
             }
             if (name is "loadmodule" or "rename-command" or "user") { ExtraDirectives.Add(parts); continue; }
             string value = string.Join(" ", parts.Skip(1));
-            if (name == "save" && Find("save")!.Value != "" && startupSaveSeen)
+            // Startup "save" lines accumulate; save "" resets them (setConfigSaveOption in Redis)
+            if (name == "save" && value != "" && Find("save")!.Value != "" && startupSaveSeen)
                 value = Find("save")!.Value + " " + value;
             if (name == "save") startupSaveSeen = true;
-            var err = Set(name, value, startup: true);
-            if (err != null) throw new InvalidOperationException($"*** FATAL CONFIG FILE ERROR *** line {lineNo}: >>> '{line}' {err}");
+            var p = Find(name);
+            var err = p == null ? "Bad directive or wrong number of arguments" : Apply(p, value);
+            if (err != null) throw FatalConfigError(lineNo, line, err);
+        }
+        // Like loadServerConfigFromString: the log file must be openable (relative to dir, Redis chdir()s there)
+        if (Get("logfile") != "")
+        {
+            try { File.AppendText(LogFilePath).Dispose(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new InvalidOperationException($"\n*** FATAL CONFIG FILE ERROR (Redis {RedisServer.RedisVersion}) ***\nCan't open the log file: {StrError(ex)}");
+            }
         }
     }
+
+    private static InvalidOperationException FatalConfigError(int lineNo, string line, string err) =>
+        new($"\n*** FATAL CONFIG FILE ERROR (Redis {RedisServer.RedisVersion}) ***\nReading the configuration file, at line {lineNo}\n>>> '{line}'\n{err}");
+
+    /// <summary>strerror() text for common file errors.</summary>
+    public static string StrError(Exception ex) => ex switch
+    {
+        FileNotFoundException or DirectoryNotFoundException => "No such file or directory",
+        UnauthorizedAccessException => "Permission denied",
+        _ => ex.Message,
+    };
+
+    /// <summary>logfile resolved like Redis: relative paths are relative to dir (Redis chdir()s to dir).</summary>
+    public string LogFilePath => Path.Combine(Get("dir"), Get("logfile"));
+
+    public static readonly string[] SyslogFacilities = ["user", "local0", "local1", "local2", "local3", "local4", "local5", "local6", "local7"];
 
     private bool startupSaveSeen;
 
