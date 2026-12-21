@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 760" width="1200" height="760" role="img" aria-label="FakeRedis 요약: 개발과 테스트에는 FakeRedis를, 운영에는 실제 Redis를 같은 코드로 사용" font-family="'Segoe UI','Malgun Gothic','Apple SD Gothic Neo','Noto Sans KR','Noto Sans CJK KR',Helvetica,Arial,sans-serif">
+<title>FakeRedis 요약: 개발과 테스트에는 FakeRedis를, 운영에는 실제 Redis를 같은 코드로 사용</title>
+<defs><marker id="a" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="4.5" markerHeight="4.5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#0F766E"/></marker><marker id="b" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="4.5" markerHeight="4.5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#52626D"/></marker></defs>
+<rect width="1200" height="760" rx="16" fill="#F6F8F8"/>
+<text x="40" y="72" font-size="48" fill="#1E2A32" font-weight="700" text-anchor="start">FakeRedis</text>
+<text x="40" y="112" font-size="24" fill="#52626D" font-weight="400" text-anchor="start">설치 없이 실행 파일 하나로 띄우는 개발용 Redis 서버</text>
+<rect x="40" y="196" width="280" height="160" rx="12" fill="#FFFFFF" stroke="#CBD5D8" stroke-width="2"/>
+<text x="180" y="250" font-size="26" fill="#1E2A32" font-weight="700" text-anchor="middle">내 서버 프로그램</text>
+<text x="180" y="290" font-size="20" fill="#52626D" font-weight="400" text-anchor="middle">쓰던 Redis 클라이언트</text>
+<text x="180" y="318" font-size="20" fill="#52626D" font-weight="400" text-anchor="middle">그대로 사용</text>
+<path d="M320 276 H620 V206 H670" fill="none" stroke="#0F766E" stroke-width="4" marker-end="url(#a)"/>
+<path d="M620 276 V346 H670" fill="none" stroke="#52626D" stroke-width="4" stroke-dasharray="9 7" marker-end="url(#b)"/>
+<text x="470" y="260" font-size="21" fill="#0F766E" font-weight="700" text-anchor="middle">같은 명령, 같은 응답</text>
+<text x="470" y="306" font-size="20" fill="#52626D" font-weight="400" text-anchor="middle">접속 주소만 변경</text>
+<rect x="684" y="146" width="476" height="120" rx="12" fill="#0F766E" stroke="#0F766E" stroke-width="2"/>
+<text x="708" y="180" font-size="20" fill="#D5F0EC" font-weight="600" text-anchor="start">개발·테스트할 때</text>
+<text x="708" y="215" font-size="28" fill="#FFFFFF" font-weight="700" text-anchor="start">FakeRedis</text>
+<text x="708" y="247" font-size="20" fill="#FFFFFF" font-weight="400" text-anchor="start">실행 파일 하나 · 메모리 저장 · 웹 UI 내장</text>
+<rect x="684" y="286" width="476" height="120" rx="12" fill="#FFFFFF" stroke="#CBD5D8" stroke-width="2"/>
+<text x="708" y="320" font-size="20" fill="#52626D" font-weight="600" text-anchor="start">운영할 때</text>
+<text x="708" y="355" font-size="28" fill="#1E2A32" font-weight="700" text-anchor="start">실제 Redis</text>
+<text x="708" y="387" font-size="20" fill="#52626D" font-weight="400" text-anchor="start">코드를 고치지 않고 그대로 전환</text>
+<rect x="40" y="446" width="760" height="274" rx="12" fill="#FFFFFF" stroke="#CBD5D8" stroke-width="2"/>
+<text x="68" y="492" font-size="26" fill="#0F766E" font-weight="700" text-anchor="start">이럴 때 쓰세요</text>
+<path d="M68 539 l7 7 l13 -15" fill="none" stroke="#0F766E" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="100" y="546" font-size="21" fill="#1E2A32" font-weight="700" text-anchor="start">개발 PC에 Redis가 없을 때</text>
+<text x="100" y="576" font-size="18" fill="#52626D" font-weight="400" text-anchor="start">설치 없이 바로 실행, Windows 지원</text>
+<path d="M434 539 l7 7 l13 -15" fill="none" stroke="#0F766E" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="466" y="546" font-size="21" fill="#1E2A32" font-weight="700" text-anchor="start">테스트용 Redis가 필요할 때</text>
+<text x="466" y="576" font-size="18" fill="#52626D" font-weight="400" text-anchor="start">띄우고 지우기 쉬운 메모리 저장</text>
+<path d="M68 631 l7 7 l13 -15" fill="none" stroke="#0F766E" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="100" y="638" font-size="21" fill="#1E2A32" font-weight="700" text-anchor="start">데이터를 눈으로 확인할 때</text>
+<text x="100" y="668" font-size="18" fill="#52626D" font-weight="400" text-anchor="start">브라우저에서 조회하고 바로 수정</text>
+<path d="M434 631 l7 7 l13 -15" fill="none" stroke="#0F766E" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="466" y="638" font-size="21" fill="#1E2A32" font-weight="700" text-anchor="start">AI 에이전트로 개발할 때</text>
+<text x="466" y="668" font-size="18" fill="#52626D" font-weight="400" text-anchor="start">REST API와 전용 사용 가이드 제공</text>
+<rect x="824" y="446" width="336" height="274" rx="12" fill="#FFFFFF" stroke="#CBD5D8" stroke-width="2"/>
+<text x="852" y="492" font-size="26" fill="#9A5B00" font-weight="700" text-anchor="start">이럴 때는 실제 Redis</text>
+<path d="M852 539 h16" stroke="#9A5B00" stroke-width="4" stroke-linecap="round"/>
+<text x="882" y="546" font-size="20" fill="#1E2A32" font-weight="400" text-anchor="start">실제 서비스 운영</text>
+<path d="M852 583 h16" stroke="#9A5B00" stroke-width="4" stroke-linecap="round"/>
+<text x="882" y="590" font-size="20" fill="#1E2A32" font-weight="400" text-anchor="start">성능·부하 측정</text>
+<path d="M852 627 h16" stroke="#9A5B00" stroke-width="4" stroke-linecap="round"/>
+<text x="882" y="634" font-size="20" fill="#1E2A32" font-weight="400" text-anchor="start">대용량 데이터 저장</text>
+<path d="M852 671 h16" stroke="#9A5B00" stroke-width="4" stroke-linecap="round"/>
+<text x="882" y="678" font-size="20" fill="#1E2A32" font-weight="400" text-anchor="start">클러스터·복제·센티널</text>
+</svg>

@@ -1,5 +1,9 @@
 # FakeRedis
 
+**한국어** | [English](#fakeredis-english)
+
+![FakeRedis 요약: 개발과 테스트에는 FakeRedis를, 운영에는 실제 Redis를 같은 코드로 사용](docs/images/overview-ko.svg)
+
 개발용 가짜 Redis 서버입니다. .NET 11로 작성되어 Windows를 포함해 어디서든 설치 없이 실행 파일 하나로 띄울 수 있습니다.
 
 - **인터페이스는 진짜와 같게**: 최신 Redis(8.4 호환으로 보고)와 같은 명령어, 인자, 응답, 오류 메시지를 목표로 합니다. RESP2/RESP3를 모두 지원하므로 기존 Redis 클라이언트(StackExchange.Redis, redis-cli, ioredis, redis-py 등)를 그대로 붙이면 됩니다.
@@ -126,7 +130,144 @@ FakeRedis --dir ./data --appendonly yes
 
 ```bash
 dotnet build
-dotnet test        # 287개 테스트 (in-process 서버 + 원시 RESP 클라이언트 + StackExchange.Redis)
+dotnet test        # 290개 테스트 (in-process 서버 + 원시 RESP 클라이언트 + StackExchange.Redis)
 ```
 
 구조와 코딩 규칙(명령어 추가 방법, DB 접근 규칙, 블로킹, AOF 전파)은 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)에 있습니다.
+
+---
+
+# FakeRedis (English)
+
+![FakeRedis at a glance: use FakeRedis for development and tests, real Redis in production, with the same code](docs/images/overview-en.svg)
+
+FakeRedis is a fake Redis server for development. It is written in .NET 11 and runs anywhere, Windows included, as a single executable with nothing to install.
+
+- **The interface matches the real thing**: it aims for the same commands, arguments, replies and error messages as the latest Redis (it reports itself as 8.4 compatible). Both RESP2 and RESP3 are supported, so existing Redis clients (StackExchange.Redis, redis-cli, ioredis, redis-py and others) connect as they are.
+- **The performance is fake**: it assumes small development data sets, so the internals use the simplest approach (sorted lists, full scans, exact counts and so on).
+- **Light on your PC**: to stay out of the way of your work, it uses almost no CPU when idle, and about 10 MB of memory when empty (private; about 30 MB working set). Turning on the web UI does not change this (measured on Windows x64).
+- **In-memory by default**. When configured, it saves to **RDB / AOF files** in the same format as real Redis.
+- **Lua scripts** (EVAL, Functions) are supported.
+- **Built-in web UI**: view the stored data and edit it directly, without Redis commands.
+
+To have an AI coding agent use FakeRedis in place of Redis, point it to [docs/AGENT_USAGE.md](docs/AGENT_USAGE.md) (in Korean). It covers how to start, check and stop the server, the differences from real Redis, and a notice to paste into another project's AGENTS.md.
+
+## Running
+
+```bash
+# Run from source
+dotnet run --project src/FakeRedis
+
+# Options work like redis-server (config file + --name value; - reads config from standard input)
+dotnet run --project src/FakeRedis -- --port 6380 --appendonly yes --dir ./data
+dotnet run --project src/FakeRedis -- ./redis.conf --loglevel verbose
+echo 'maxmemory 128mb' | bins/FakeRedis -
+```
+
+Command-line arguments are handled exactly like redis-server. If the first argument does not start with `-`, it is the config file. Each `--name value...` is appended after the config file as a `name "value"...` line and parsed together with it. So `--save "60 1"` equals `--save 60 1`, and `--save` alone becomes `save ""`. Config errors are printed in the same `*** FATAL CONFIG FILE ERROR ***` format as Redis, and the process exits with code 1.
+
+Logging options are also the same as Redis. `--loglevel` sets the level, and `--logfile` writes to a file (relative paths are based on `--dir`; if the file cannot be opened, startup fails with a FATAL error). `--syslog-enabled yes`, together with `--syslog-ident` and `--syslog-facility`, also sends logs to the local syslog (`/dev/log`). Windows has no syslog, so it is ignored there.
+
+- Redis port: `6379`
+- Web UI: <http://127.0.0.1:25199> (`--web-port 0` turns it off, `--web-bind 0.0.0.0` allows access from other machines)
+
+### Building the executable
+
+`dotnet build` creates a single executable for the current OS in `bins/` at the repository root (`bins/FakeRedis.exe` on Windows, runtime included, about 28 MB). It is always a Release build, regardless of the `-c` option.
+
+Use publish to build for another OS.
+
+```bash
+# Single executable with the runtime included (no .NET installation needed, about 28 MB)
+dotnet publish src/FakeRedis -c Release -r win-x64 -o out      # Windows
+dotnet publish src/FakeRedis -c Release -r linux-x64 -o out    # Linux
+dotnet publish src/FakeRedis -c Release -r osx-arm64 -o out    # macOS
+
+# For machines with the .NET 11 runtime installed (small file)
+dotnet publish src/FakeRedis -c Release -r win-x64 --self-contained false -o out
+```
+
+## Supported features
+
+Support for each command, and for the new features of each Redis version, is listed in [docs/FEATURES.md](docs/FEATURES.md) (in Korean).
+
+| Area | Details |
+|---|---|
+| Core data types | String, List, Hash (including field TTL and HGETEX/HSETEX/HGETDEL), Set, Sorted Set, Stream (including consumer groups and 8.2 XDELEX/XACKDEL), Bitmap (including BITOP DIFF/ANDOR/ONE), HyperLogLog (real HYLL format), Geo |
+| 8.4 String | `SET ... IFEQ/IFNE/IFDEQ/IFDNE`, `DIGEST`, `DELEX`, `MSETEX` |
+| Blocking | BLPOP, BRPOP, BLMOVE, BLMPOP, BZPOPMIN/MAX, BZMPOP, XREAD/XREADGROUP BLOCK, CLIENT UNBLOCK |
+| Transactions | MULTI/EXEC/DISCARD, WATCH/UNWATCH |
+| Pub/Sub | SUBSCRIBE/PSUBSCRIBE/SSUBSCRIBE, PUBLISH/SPUBLISH, PUBSUB, keyspace notifications (notify-keyspace-events) |
+| Scripting | EVAL/EVALSHA(_RO), SCRIPT *, FUNCTION *, FCALL(_RO), cjson/cmsgpack/bit/struct libraries |
+| Persistence | RDB (version 12, LZF/CRC64, reads older RDB versions), multi-part AOF (manifest + base + incr), SAVE/BGSAVE/BGREWRITEAOF, save points, DUMP/RESTORE (payloads of core types are compatible with real Redis; module types are FakeRedis-only) |
+| Security/admin | AUTH/HELLO, ACL (rule language, selectors, ACL LOG), CLIENT * (including tracking/caching/PAUSE), CONFIG, INFO, COMMAND *, MONITOR, SLOWLOG, LATENCY, MEMORY, DEBUG, OBJECT |
+| JSON | All of JSON.* (JSONPath `$` and legacy paths) |
+| Search | FT.CREATE/SEARCH/AGGREGATE/INFO/ALTER/ALIAS*/SUG*/DICT*/SYN*/SPELLCHECK, TEXT/TAG/NUMERIC/GEO/VECTOR (KNN) fields. Full scan |
+| Probabilistic | BF.*, CF.*, CMS.*, TOPK.*, TDIGEST.* (computed exactly inside) |
+| Time series | TS.* (aggregation, compaction rules, label filters, MRANGE GROUPBY) |
+| Vector sets | VADD/VSIM (including FILTER)/VREM/VEMB/VINFO and others (exhaustive comparison) |
+
+Cluster, replication and Sentinel are not supported. `REPLICAOF` replies OK but does not actually replicate, and `CLUSTER` returns the "cluster support disabled" error, like real Redis.
+
+## Saving to files (optional)
+
+The default is memory only (`save ""`, `appendonly no`). Turn saving on with the same settings as Redis.
+
+```bash
+# RDB: saves dump.rdb when there is at least 1 change in 60 seconds, and also on exit (Ctrl+C)
+FakeRedis --dir ./data --save "60 1"
+
+# AOF: manifest + base + incr files under ./data/appendonlydir/
+FakeRedis --dir ./data --appendonly yes
+```
+
+Files are read and written in the same format as real Redis. DUMP payloads published in the real Redis documentation have been confirmed to RESTORE in FakeRedis. The opposite direction, loading files made by FakeRedis into real Redis 8, has not been verified yet. Function libraries and FT index definitions are saved too. FT index definitions go into an AUX field that Redis ignores. The exception is module data types such as JSON and Bloom: they use a FakeRedis-only format, so real Redis cannot read them.
+
+## Web UI
+
+Open `http://127.0.0.1:25199` in a browser.
+
+- **Browser**: choose a DB, search by pattern or type, see the key list and TTLs
+  - Editors for each type: string, list, hash (including field TTL), set, sorted set, JSON. Streams can be viewed and support XADD; other module types are view-only.
+  - Create keys, change TTLs, rename, delete, FLUSHDB
+  - Export and import a whole DB as JSON
+- **Console**: run any Redis command. Results are shown in redis-cli format, and you can choose RESP2 or RESP3.
+- **Monitor**: shows commands in real time as they run.
+- **Info**: shows the result of `INFO everything`.
+
+Edits in the web UI run as Redis commands internally. WATCH invalidation, keyspace notifications, waking blocked clients and AOF logging therefore happen exactly as if a client had sent the command.
+
+### REST API
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/server` | Server summary, number of keys per DB |
+| GET | `/api/keys?db=0&pattern=*&type=hash` | Key list |
+| GET | `/api/key?db=0&key=user:1` | Key details (type, TTL, value) |
+| PUT | `/api/key` | `{db, key, type, value, ttlMs}` replaces the whole value or creates the key |
+| DELETE | `/api/key?db=0&key=...` | Delete |
+| POST | `/api/key/ttl` | `{db, key, ttlMs}` (-1 means PERSIST) |
+| POST | `/api/key/rename` | `{db, key, newKey}` |
+| POST | `/api/command` | `{db, line: "HSET h f v"}` or `{db, args: [...]}` |
+| GET/POST | `/api/export?db=0`, `/api/import` | JSON export/import |
+| GET | `/api/monitor` | Live stream of executed commands (SSE) |
+
+## Differences from real Redis
+
+- Internal algorithms are not imitated. For example, Bloom filters have no false positives, CMS/TopK/t-digest return exact values, and search and vector similarity compare everything. Results of probabilistic commands can therefore differ slightly from real Redis.
+- HSCAN/SSCAN/ZSCAN return everything at once (cursor 0), which is what real Redis does for small collections. SCAN over the key space is paged with a cursor.
+- BGSAVE and BGREWRITEAOF run immediately (synchronously) rather than in the background; only the reply text is the same as Redis.
+- Lua uses MoonSharp (based on Lua 5.2), supplemented with Lua 5.1 functions. Some Lua error messages and number-to-string formatting can differ from real Redis (Lua 5.1).
+- `save` is empty by default. Real Redis uses `3600 1 300 100 60 10000` when there is no config file. The default was changed so that FakeRedis is memory-only.
+- `protected-mode` defaults to `no` and `enable-debug-command` to `yes` (real Redis: `yes` and `no`). `bind` is `* -::*`, the same as real Redis, so machines on the same network can connect without a password. To prevent this, pass `--bind 127.0.0.1`.
+- `maxmemory` is accepted but not applied. There are no out-of-memory (OOM) errors and no key eviction.
+- Some reply formats and error messages were matched from the Redis source and documentation without being checked on real Redis 8.x, especially FT.*, TS.* and the new 8.2/8.4 options. If you find a difference, please open an issue.
+
+## Development
+
+```bash
+dotnet build
+dotnet test        # 290 tests (in-process server + raw RESP client + StackExchange.Redis)
+```
+
+The structure and coding rules (adding commands, DB access rules, blocking, AOF propagation) are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (in Korean).

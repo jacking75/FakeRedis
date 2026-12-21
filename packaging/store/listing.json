@@ -1,0 +1,52 @@
+{
+  "storeId": "9PMS5NC3ZGW1",
+  "packageIdentityName": "jacking75.DevKV",
+  "price": "Free",
+  "category": "Developer tools > Servers",
+  "website": "https://github.com/jacking75/FakeRedis",
+  "support": "https://github.com/jacking75/FakeRedis/issues",
+  "privacyPolicy": "https://github.com/jacking75/FakeRedis/blob/main/docs/privacy.md",
+  "copyright": "Copyright (c) 2026 Choi HeungBae",
+  "ko-KR": {
+    "shortDescription": "개발과 테스트에 쓰는 메모리 키-값 서버. 웹 UI로 데이터를 보고 바로 고칠 수 있습니다.",
+    "description": "DevKV는 서버 개발자를 위한 무료 오픈소스 메모리 키-값 서버입니다. 개발 PC에서 바로 띄워 두고, 만들고 있는 서버 프로그램이나 자동 테스트를 연결해 쓰는 용도입니다.\n\n쓰던 RESP2/RESP3 클라이언트 라이브러리로 127.0.0.1:6379에 접속하면 됩니다. Redis® 8.4의 명령어와 응답 형식을 기준으로 만들었습니다.\n\n이 앱은 콘솔 프로그램입니다. 시작 메뉴에서 실행하면 로그가 나오는 콘솔 창이 열리고, 창을 닫거나 Ctrl+C를 누르면 서버가 종료됩니다. 터미널에서는 DevKV 명령으로 실행하고 옵션을 줄 수 있습니다(예: DevKV --port 6380).\n\n실행 중에 브라우저로 http://127.0.0.1:25199 를 열면 웹 UI에서 키를 검색하고, 값과 만료 시간을 고치고, 명령을 실행하고, 들어오는 명령을 실시간으로 볼 수 있습니다.\n\n기본은 메모리 저장이라 종료하면 데이터가 사라집니다. 필요하면 옵션으로 파일에 저장할 수 있습니다.\n\n개발과 테스트 전용입니다. 실제 서비스 운영, 성능 측정, 대용량 데이터에는 적합하지 않습니다. 기본 설정에서는 같은 네트워크의 다른 기기도 접속할 수 있으니, 이 PC에서만 쓰려면 DevKV --bind 127.0.0.1 로 실행하세요.\n\nDevKV는 GitHub 오픈소스 프로젝트 FakeRedis의 Store 배포판이며, 프로그램 화면에는 프로젝트 이름이 표시됩니다. Redis Ltd.와 관계없는 독립 프로젝트이고 Redis Ltd.의 후원, 지원, 인증을 받지 않았습니다. Redis is a registered trademark of Redis Ltd. Any rights therein are reserved to Redis Ltd.",
+    "features": [
+      "설치 후 바로 실행하는 개발용 키-값 서버",
+      "RESP2/RESP3 클라이언트 연결",
+      "브라우저에서 데이터 조회·수정·명령 실행",
+      "명령 실시간 모니터",
+      "JSON, 검색, 시계열, Lua 스크립트 지원",
+      "기본 메모리 저장, 옵션으로 파일 저장",
+      "무료 오픈소스, 계정·광고·원격 분석 없음"
+    ],
+    "keywords": [
+      "개발 도구",
+      "키-값 서버",
+      "메모리 DB",
+      "테스트 서버",
+      "RESP"
+    ]
+  },
+  "en-US": {
+    "shortDescription": "An in-memory key-value server for development and tests, with a web UI to view and edit data.",
+    "description": "DevKV is a free, open-source, in-memory key-value server for backend developers. Run it on your development PC and connect the server app you are building, or your automated tests.\n\nConnect to 127.0.0.1:6379 with the RESP2/RESP3 client library you already use. Commands and replies are modeled on Redis® 8.4.\n\nThis is a console program. Starting it from the Start menu opens a console window that shows the log; close the window or press Ctrl+C to stop the server. In a terminal, run the DevKV command and pass options (for example: DevKV --port 6380).\n\nWhile it is running, open http://127.0.0.1:25199 in a browser. The web UI lets you search keys, edit values and expiry times, run commands, and watch incoming commands live.\n\nData is kept in memory and is gone when the server stops. You can turn on saving to files with options.\n\nIt is for development and tests only. It is not suitable for production services, performance measurement, or large data sets. With the default settings other devices on your network can connect too; to use it from this PC only, run DevKV --bind 127.0.0.1.\n\nDevKV is the Store edition of the open-source GitHub project FakeRedis, and the program's own screens show the project name. It is an independent project, not affiliated with, endorsed, supported, or certified by Redis Ltd. Redis is a registered trademark of Redis Ltd. Any rights therein are reserved to Redis Ltd.",
+    "features": [
+      "Development key-value server that runs right after install",
+      "Works with RESP2/RESP3 clients",
+      "View and edit data and run commands in a browser",
+      "Live command monitor",
+      "JSON, search, time series, and Lua scripting",
+      "In-memory by default, optional saving to files",
+      "Free and open source, no account, ads, or analytics"
+    ],
+    "keywords": [
+      "developer tools",
+      "key-value server",
+      "in-memory database",
+      "test server",
+      "RESP"
+    ]
+  },
+  "notesForCertification": "DevKV is a console server for developers; it needs no account. To test: 1) Launch it from the Start menu. A console window opens and shows 'Ready to accept connections tcp on port 6379'. Windows Firewall may ask for permission; the test works with either answer. 2) Open http://127.0.0.1:25199 in a browser. Click '+ New key' to create a key and edit it, or open the Console tab and run: SET hello world, then GET hello. 3) Press Ctrl+C in the console window, or close it, to stop the server. It also runs from a terminal with the DevKV command (DevKV --help). If port 6379 is already in use the program prints an error and exits; use DevKV --port 6380. The program's own screens show FakeRedis, the name of the open-source project it is built from.",
+  "runFullTrustJustification": "DevKV is an existing .NET Win32 console server packaged as MSIX. It must run as a full-trust process so that it can listen on local TCP ports for other desktop programs on the PC (the applications under development), run inside the user's terminal through an app execution alias, and read a configuration file or write data files in a folder the user chooses on the command line. It does not require administrator rights and does not change system settings."
+}
